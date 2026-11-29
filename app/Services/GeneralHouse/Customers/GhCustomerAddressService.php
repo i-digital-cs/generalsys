@@ -156,29 +156,22 @@ class GhCustomerAddressService
      *     is_default?: bool
      * }  $data
      */
-    public function update(GhCustomerAddress $address, array $data): GhCustomerAddress
+    public function update(GhCustomerAddress $address, array $data, ?User $actor = null): GhCustomerAddress
     {
-        $this->assertZoneCompatibility($data);
         $this->assertBelongs($address);
-        $this->assertEditable($address);
+
+        if ($this->isReferencedByOrders($address)) {
+            return $this->updateReferencedSafe($address, $data, $actor);
+        }
+
+        $this->assertZoneCompatibility($data);
         $normalized = $this->normalizePayload($data);
 
         return DB::transaction(function () use ($address, $data, $normalized) {
             GhCustomer::query()->whereKey($address->customer_id)->lockForUpdate()->firstOrFail();
             $address = GhCustomerAddress::query()->whereKey($address->id)->lockForUpdate()->firstOrFail();
 
-            $makeDefault = (bool) ($data['is_default'] ?? false);
-            if ($makeDefault) {
-                $this->clearDefaults($address->customer_id, $address->id);
-            } elseif ($address->is_default && ! $makeDefault) {
-                $others = GhCustomerAddress::query()
-                    ->where('customer_id', $address->customer_id)
-                    ->where('id', '!=', $address->id)
-                    ->count();
-                if ($others === 0) {
-                    $makeDefault = true;
-                }
-            }
+            $makeDefault = $this->resolveDefaultFlag($address, $data);
 
             [$lat, $lng] = $this->pairCoords($data['latitude'] ?? null, $data['longitude'] ?? null);
 
@@ -200,7 +193,75 @@ class GhCustomerAddressService
     }
 
     /**
-     * Coords-only update for addresses referenced by orders (text/zone remain locked).
+     * Referenced addresses: label (+ optional default) and/or GPS only.
+     * Zone and textual address cannot change (historical order integrity).
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function updateReferencedSafe(GhCustomerAddress $address, array $data, ?User $actor = null): GhCustomerAddress
+    {
+        $this->assertBelongs($address);
+
+        return DB::transaction(function () use ($address, $data, $actor) {
+            GhCustomer::query()->whereKey($address->customer_id)->lockForUpdate()->firstOrFail();
+            $locked = GhCustomerAddress::query()->whereKey($address->id)->lockForUpdate()->firstOrFail();
+
+            if (array_key_exists('zone_id', $data) && (int) $data['zone_id'] !== (int) $locked->zone_id) {
+                throw ValidationException::withMessages([
+                    'zone_id' => [__('gh.errors.address_zone_locked')],
+                ]);
+            }
+            if (array_key_exists('full_address', $data)) {
+                $incoming = trim((string) $data['full_address']);
+                if ($incoming !== '' && $incoming !== $locked->fullAddressText()) {
+                    throw ValidationException::withMessages([
+                        'full_address' => [__('gh.errors.address_text_locked')],
+                    ]);
+                }
+            }
+
+            $label = trim((string) ($data['label'] ?? $locked->label));
+            if ($label === '') {
+                throw ValidationException::withMessages([
+                    'label' => [__('validation.required', ['attribute' => 'label'])],
+                ]);
+            }
+
+            $makeDefault = $this->resolveDefaultFlag($locked, $data);
+            $payload = [
+                'label' => mb_substr($label, 0, 80),
+                'is_default' => $makeDefault,
+                'default_for_customer_id' => $makeDefault ? $locked->customer_id : null,
+            ];
+
+            if (array_key_exists('latitude', $data) || array_key_exists('longitude', $data)) {
+                [$lat, $lng] = $this->pairCoords($data['latitude'] ?? null, $data['longitude'] ?? null);
+                $before = [
+                    'latitude' => $locked->latitude !== null ? (string) $locked->latitude : null,
+                    'longitude' => $locked->longitude !== null ? (string) $locked->longitude : null,
+                ];
+                $payload['latitude'] = $lat;
+                $payload['longitude'] = $lng;
+                $locked->update($payload);
+                $event = ($lat === null && $lng === null)
+                    ? 'gh.customer_address.location_cleared'
+                    : 'gh.customer_address.location_updated';
+                $this->auditLocationChange($locked, $actor, $before, [
+                    'latitude' => $lat,
+                    'longitude' => $lng,
+                ], $event);
+
+                return $locked->refresh();
+            }
+
+            $locked->update($payload);
+
+            return $locked->refresh();
+        });
+    }
+
+    /**
+     * Coords-only update (including clear when both null).
      *
      * @param  array{latitude?: mixed, longitude?: mixed}  $data
      */
@@ -222,25 +283,26 @@ class GhCustomerAddressService
                 'longitude' => $lng,
             ]);
 
-            $after = [
+            $event = ($lat === null && $lng === null)
+                ? 'gh.customer_address.location_cleared'
+                : 'gh.customer_address.location_updated';
+
+            $this->auditLocationChange($locked, $actor, $before, [
                 'latitude' => $lat,
                 'longitude' => $lng,
-            ];
-
-            // Existing audit infrastructure: structured application log (no new table / migration).
-            Log::info('gh.customer_address.location_updated', [
-                'event' => 'gh.customer_address.location_updated',
-                'address_id' => (int) $locked->id,
-                'customer_id' => (int) $locked->customer_id,
-                'actor_id' => $actor?->id,
-                'occurred_at' => now('UTC')->toIso8601String(),
-                'before' => $before,
-                'after' => $after,
-                'referenced_by_orders' => $this->isReferencedByOrders($locked),
-            ]);
+            ], $event);
 
             return $locked->refresh();
         });
+    }
+
+    /** Clear GPS only — never deletes the address row. */
+    public function clearLocation(GhCustomerAddress $address, ?User $actor): GhCustomerAddress
+    {
+        return $this->updateLocationOnly($address, [
+            'latitude' => null,
+            'longitude' => null,
+        ], $actor);
     }
 
     public function makeDefault(GhCustomerAddress $address): GhCustomerAddress
@@ -400,13 +462,51 @@ class GhCustomerAddressService
         }
     }
 
-    private function assertEditable(GhCustomerAddress $address): void
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function resolveDefaultFlag(GhCustomerAddress $address, array $data): bool
     {
-        if ($this->isReferencedByOrders($address)) {
-            throw ValidationException::withMessages([
-                'address' => [__('gh.errors.address_edit_locked')],
-            ]);
+        $makeDefault = (bool) ($data['is_default'] ?? false);
+        if ($makeDefault) {
+            $this->clearDefaults($address->customer_id, $address->id);
+
+            return true;
         }
+        if ($address->is_default && ! $makeDefault) {
+            $others = GhCustomerAddress::query()
+                ->where('customer_id', $address->customer_id)
+                ->where('id', '!=', $address->id)
+                ->count();
+            if ($others === 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  array{latitude: ?string, longitude: ?string}  $before
+     * @param  array{latitude: ?string, longitude: ?string}  $after
+     */
+    private function auditLocationChange(
+        GhCustomerAddress $address,
+        ?User $actor,
+        array $before,
+        array $after,
+        string $event,
+    ): void {
+        Log::info($event, [
+            'event' => $event,
+            'address_id' => (int) $address->id,
+            'customer_id' => (int) $address->customer_id,
+            'actor_id' => $actor?->id,
+            'occurred_at' => now('UTC')->toIso8601String(),
+            'before' => $before,
+            'after' => $after,
+            'referenced_by_orders' => $this->isReferencedByOrders($address),
+        ]);
     }
 
     /**

@@ -124,19 +124,90 @@ class GhCustomerAddressLocationTest extends TestCase
         $this->assertSame('25.2048000', (string) $address->latitude);
         $this->assertSame('55.2708000', (string) $address->longitude);
 
-        // Full text edit remains locked.
+        // Full text edit remains locked; label + same text is allowed.
         $this->actingAs($care->fresh())
             ->put(route('gh.customers.addresses.update', [$customer, $address]), [
                 'zone_id' => $zone->id,
                 'label' => 'Changed',
                 'full_address' => 'Should fail',
             ])
-            ->assertSessionHasErrors('address');
+            ->assertSessionHasErrors('full_address');
+
+        $this->actingAs($care->fresh())
+            ->put(route('gh.customers.addresses.update', [$customer, $address]), [
+                'zone_id' => $zone->id,
+                'label' => 'Renamed pin',
+                'full_address' => '656516',
+            ])
+            ->assertRedirect(route('gh.customers.show', $customer));
+        $this->assertSame('Renamed pin', $address->fresh()->label);
+        $this->assertSame('656516', $address->fresh()->directions);
 
         $this->assertIsArray($audit);
         $this->assertSame((int) $address->id, (int) ($audit['address_id'] ?? 0));
         $this->assertSame((int) $care->id, (int) ($audit['actor_id'] ?? 0));
         $this->assertSame('25.2048000', $audit['after']['latitude'] ?? null);
+    }
+
+    public function test_manager_can_clear_gps_with_audit_preserving_text(): void
+    {
+        $manager = User::factory()->manager()->create();
+        $zone = GhZone::factory()->create(['status' => GhCatalogStatus::ACTIVE]);
+        $customer = GhCustomer::factory()->create(['type' => GhCustomerType::B2C]);
+        $address = GhCustomerAddress::factory()->create([
+            'customer_id' => $customer->id,
+            'zone_id' => $zone->id,
+            'directions' => 'Keep this text',
+            'latitude' => '25.2048000',
+            'longitude' => '55.2708000',
+        ]);
+
+        $audit = null;
+        Event::listen(MessageLogged::class, function (MessageLogged $event) use (&$audit) {
+            if ($event->message === 'gh.customer_address.location_cleared') {
+                $audit = $event->context;
+            }
+        });
+
+        $this->actingAs($manager)
+            ->delete(route('gh.customers.addresses.location.clear', [$customer, $address]))
+            ->assertRedirect(route('gh.customers.show', $customer));
+
+        $address->refresh();
+        $this->assertNull($address->latitude);
+        $this->assertNull($address->longitude);
+        $this->assertSame('Keep this text', $address->directions);
+
+        $this->assertIsArray($audit);
+        $this->assertSame('25.2048000', $audit['before']['latitude'] ?? null);
+        $this->assertArrayHasKey('latitude', $audit['after'] ?? []);
+        $this->assertNull($audit['after']['latitude']);
+        $this->assertSame((int) $manager->id, (int) ($audit['actor_id'] ?? 0));
+
+        $this->actingAs($manager)->withSession(['locale' => 'en'])
+            ->get(route('gh.customers.show', $customer))
+            ->assertOk()
+            ->assertSee(__('gh.location.missing_badge'), false)
+            ->assertSee('Keep this text', false);
+    }
+
+    public function test_driver_cannot_clear_gps_location(): void
+    {
+        $driver = User::factory()->driver()->create();
+        $zone = GhZone::factory()->create(['status' => GhCatalogStatus::ACTIVE]);
+        $customer = GhCustomer::factory()->create(['type' => GhCustomerType::B2C]);
+        $address = GhCustomerAddress::factory()->create([
+            'customer_id' => $customer->id,
+            'zone_id' => $zone->id,
+            'latitude' => '25.2048000',
+            'longitude' => '55.2708000',
+        ]);
+
+        $this->actingAs($driver)
+            ->delete(route('gh.customers.addresses.location.clear', [$customer, $address]))
+            ->assertForbidden();
+
+        $this->assertSame('25.2048000', (string) $address->fresh()->latitude);
     }
 
     public function test_driver_cannot_update_address_location_or_resolve_maps_link(): void

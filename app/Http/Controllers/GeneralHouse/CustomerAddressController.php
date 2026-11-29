@@ -47,7 +47,7 @@ class CustomerAddressController extends Controller
     {
         $this->authorize('update', $customer);
         abort_unless($address->customer_id === $customer->id, 404);
-        $this->addresses->update($address, $request->validated());
+        $this->addresses->update($address, $request->validated(), $request->user());
 
         return redirect()
             ->route('gh.customers.show', $customer)
@@ -89,6 +89,18 @@ class CustomerAddressController extends Controller
         return redirect()
             ->route('gh.customers.show', $customer)
             ->with('success', __('gh.flash.address_location_updated'));
+    }
+
+    /** Clear GPS only — textual address preserved. */
+    public function clearLocation(GhCustomer $customer, GhCustomerAddress $address): RedirectResponse
+    {
+        $this->authorize('update', $customer);
+        abort_unless($address->customer_id === $customer->id, 404);
+        $this->addresses->clearLocation($address, request()->user());
+
+        return redirect()
+            ->route('gh.customers.show', $customer)
+            ->with('success', __('gh.flash.address_location_cleared'));
     }
 
     /** Parse / resolve a Google Maps URL to coordinates (Manager + Customer Care). */

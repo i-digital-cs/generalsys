@@ -230,6 +230,8 @@ Route::middleware('auth')->group(function () {
         Route::put('/customers/{customer}/addresses/{address}', [GhCustomerAddressController::class, 'update'])->name('customers.addresses.update');
         Route::put('/customers/{customer}/addresses/{address}/location', [GhCustomerAddressController::class, 'updateLocation'])
             ->name('customers.addresses.location');
+        Route::delete('/customers/{customer}/addresses/{address}/location', [GhCustomerAddressController::class, 'clearLocation'])
+            ->name('customers.addresses.location.clear');
         Route::delete('/customers/{customer}/addresses/{address}', [GhCustomerAddressController::class, 'destroy'])->name('customers.addresses.destroy');
         Route::post('/customers/{customer}/addresses/{address}/default', [GhCustomerAddressController::class, 'makeDefault'])->name('customers.addresses.default');
         Route::post('/maps/resolve-link', [GhCustomerAddressController::class, 'resolveMapsLink'])

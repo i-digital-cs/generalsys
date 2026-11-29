@@ -139,7 +139,16 @@ class CustomerAddressManagementTest extends TestCase
             'zone_id' => $zone->id,
             'label' => 'Changed',
             'full_address' => 'Should not overwrite history',
-        ])->assertSessionHasErrors('address');
+        ])->assertSessionHasErrors('full_address');
+        $this->assertSame('Only address', $only->fresh()->directions);
+
+        // Label-only correction is allowed on referenced addresses.
+        $this->actingAs($manager)->put(route('gh.customers.addresses.update', [$customer, $only]), [
+            'zone_id' => $zone->id,
+            'label' => 'Only renamed',
+            'full_address' => 'Only address',
+        ])->assertRedirect(route('gh.customers.show', $customer));
+        $this->assertSame('Only renamed', $only->fresh()->label);
         $this->assertSame('Only address', $only->fresh()->directions);
 
         $this->actingAs($manager)->delete(route('gh.customers.addresses.destroy', [$customer, $second]))
@@ -247,8 +256,36 @@ class CustomerAddressManagementTest extends TestCase
             ]);
             $this->fail('Expected ValidationException');
         } catch (ValidationException $e) {
-            $this->assertArrayHasKey('address', $e->errors());
+            $this->assertArrayHasKey('full_address', $e->errors());
         }
         $this->assertSame('Locked', $address->fresh()->directions);
+        $this->assertNotSame('X', $address->fresh()->label);
+    }
+
+    public function test_compact_card_summarizes_maps_url_without_rewriting_storage(): void
+    {
+        ['manager' => $manager, 'customer' => $customer, 'zone' => $zone] = $this->seedFixtures();
+        $mapsUrl = 'https://www.google.com/maps/search/?api=1&query=25.2048,55.2708';
+        GhCustomerAddress::factory()->create([
+            'customer_id' => $customer->id,
+            'zone_id' => $zone->id,
+            'label' => 'Maps text',
+            'directions' => $mapsUrl,
+            'street' => $mapsUrl,
+            'is_default' => true,
+            'default_for_customer_id' => $customer->id,
+        ]);
+
+        $this->actingAs($manager)->withSession(['locale' => 'en'])
+            ->get(route('gh.customers.show', $customer))
+            ->assertOk()
+            ->assertSee(__('gh.location.maps_link_stored'), false)
+            ->assertSee(__('gh.customers.address_full_details'), false)
+            ->assertSee(e($mapsUrl), false);
+
+        $this->assertDatabaseHas('gh_customer_addresses', [
+            'customer_id' => $customer->id,
+            'directions' => $mapsUrl,
+        ]);
     }
 }

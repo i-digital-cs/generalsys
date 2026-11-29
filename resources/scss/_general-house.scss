@@ -2089,9 +2089,9 @@ a.gh-record-card__title:focus-visible {
 .gh-address-card {
     border: 1px solid color-mix(in srgb, #79caf9 25%, #cbd5e1);
     border-radius: 0.5rem;
-    padding: 0.75rem 0.85rem;
+    padding: 0.65rem 0.75rem;
     background: #fff;
-    min-height: 100%;
+    align-self: start;
 }
 
 .gh-address-card--default {
@@ -2106,6 +2106,50 @@ a.gh-record-card__title:focus-visible {
 .gh-address-card .h6 {
     color: var(--hp-title-color, #0f172a);
     font-weight: 700;
+}
+
+.gh-address-card__meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    margin-block: 0.2rem 0.35rem;
+}
+
+.gh-address-card__path {
+    font-size: 0.75rem;
+    color: var(--hp-label-color, #64748b);
+    margin: 0 0 0.25rem;
+}
+
+.gh-address-card__text {
+    font-size: 0.8125rem;
+    margin: 0;
+    line-height: 1.35;
+    word-break: break-word;
+}
+
+.gh-address-card__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    margin-top: 0.5rem;
+}
+
+.gh-address-card__details {
+    margin-top: 0.35rem;
+    font-size: 0.75rem;
+}
+
+.gh-address-card__details summary {
+    cursor: pointer;
+    color: var(--hp-label-color, #64748b);
+    user-select: none;
+}
+
+.gh-address-card__details[open] summary {
+    margin-bottom: 0.25rem;
 }
 
 /* GH-07 order-create selectable address cards */
