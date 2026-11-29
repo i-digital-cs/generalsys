@@ -34,6 +34,8 @@ class User extends Authenticatable
 
     public const ROLE_SALES = 'SALES';
 
+    public const ROLE_CUSTOMER_CARE = 'CUSTOMER_CARE';
+
     public const STATUS_ACTIVE = 'ACTIVE';
 
     public const STATUS_INACTIVE = 'INACTIVE';
@@ -298,6 +300,7 @@ class User extends Authenticatable
             self::ROLE_ASSISTANT => ['ar' => 'مساعد إداري', 'en' => 'Admin Assistant'],
             self::ROLE_DRIVER => ['ar' => 'سائق', 'en' => 'Driver'],
             self::ROLE_SALES => ['ar' => 'مبيعات', 'en' => 'Sales'],
+            self::ROLE_CUSTOMER_CARE => ['ar' => 'خدمة العملاء', 'en' => 'Customer Care'],
             default => ['ar' => 'موظف', 'en' => 'Employee'],
         };
     }
@@ -364,6 +367,11 @@ class User extends Authenticatable
     public function isSales(): bool
     {
         return $this->role === self::ROLE_SALES;
+    }
+
+    public function isCustomerCare(): bool
+    {
+        return $this->role === self::ROLE_CUSTOMER_CARE;
     }
 
     public function canConfirmGrossLoss(): bool
@@ -459,6 +467,7 @@ class User extends Authenticatable
                 self::ROLE_EMPLOYEE,
                 self::ROLE_DRIVER,
                 self::ROLE_SALES,
+                self::ROLE_CUSTOMER_CARE,
                 self::ROLE_TEAM_LEADER,
                 self::ROLE_ACCOUNTANT,
                 self::ROLE_ASSISTANT,

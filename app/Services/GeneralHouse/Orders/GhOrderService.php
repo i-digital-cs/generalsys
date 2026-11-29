@@ -226,7 +226,9 @@ class GhOrderService
             $address = $this->resolveAddressForUpdate($order, $customer, $data);
             $window = $this->parsePickupWindow($data);
             $scheduledDelivery = $this->parseScheduledDelivery($data, $window['starts_at'], $window['timezone'], required: true);
-            $linesInput = $this->normalizeLines($data['lines'] ?? []);
+            // Booking UI no longer posts lines — omit key preserves existing estimate lines.
+            // Explicit lines (including []) still replaces them for API/import compatibility.
+            $replaceLines = array_key_exists('lines', $data);
 
             $pickupDriverId = (int) ($data['pickup_driver_id'] ?? 0);
             $this->drivers->assertEligible($pickupDriverId, 'pickup_driver_id');
@@ -241,8 +243,14 @@ class GhOrderService
                 ]);
             }
 
-            $builtLines = $this->buildLines($customer, $linesInput, $window['starts_at'], $contract?->id);
-            $estimated = $this->sumEstimates($builtLines);
+            $builtLines = [];
+            $estimated = (string) $order->estimated_subtotal;
+            if ($replaceLines) {
+                $linesInput = $this->normalizeLines($data['lines'] ?? []);
+                $builtLines = $this->buildLines($customer, $linesInput, $window['starts_at'], $contract?->id);
+                $estimated = $this->sumEstimates($builtLines);
+            }
+
             $windowChanged = ! $order->pickup_starts_at->equalTo($window['starts_at'])
                 || ! $order->pickup_ends_at->equalTo($window['ends_at']);
 
@@ -261,22 +269,27 @@ class GhOrderService
                 'updated_by' => $actor->id,
             ])->save();
 
-            $order->lines()->delete();
-            foreach ($builtLines as $i => $line) {
-                GhOrderLine::query()->create(array_merge($line, [
-                    'order_id' => $order->id,
-                    'sort_order' => $i,
-                ]));
+            if ($replaceLines) {
+                $order->lines()->delete();
+                foreach ($builtLines as $i => $line) {
+                    GhOrderLine::query()->create(array_merge($line, [
+                        'order_id' => $order->id,
+                        'sort_order' => $i,
+                    ]));
+                }
             }
 
             $this->events->record($order, GhOrderEventType::ORDER_UPDATED, $actor, null, null, [
-                'fields' => ['address', 'window', 'lines', 'notes', 'drivers'],
+                'fields' => $replaceLines
+                    ? ['address', 'window', 'lines', 'notes', 'drivers']
+                    : ['address', 'window', 'notes', 'drivers'],
             ]);
-            $this->events->record($order, GhOrderEventType::LINES_REPLACED, $actor, null, null, [
-                'line_count' => count($builtLines),
-                'estimated_subtotal' => $estimated,
-            ]);
-
+            if ($replaceLines) {
+                $this->events->record($order, GhOrderEventType::LINES_REPLACED, $actor, null, null, [
+                    'line_count' => count($builtLines),
+                    'estimated_subtotal' => $estimated,
+                ]);
+            }
             if ($windowChanged) {
                 $this->events->record($order, GhOrderEventType::PICKUP_WINDOW_CHANGED, $actor, null, null, [
                     'pickup_starts_at' => $window['starts_at']->toIso8601String(),
@@ -620,14 +633,7 @@ class GhOrderService
     private function resolveAddress(GhCustomer $customer, array $data): GhCustomerAddress
     {
         if (! empty($data['address_id'])) {
-            $address = GhCustomerAddress::query()->find((int) $data['address_id']);
-            if ($address === null || (int) $address->customer_id !== (int) $customer->id) {
-                throw ValidationException::withMessages([
-                    'address_id' => [__('gh.errors.address_not_owned')],
-                ]);
-            }
-
-            return $address;
+            return $this->addresses->assertOwnedAndServiceable($customer, (int) $data['address_id']);
         }
 
         $new = $data['new_address'] ?? null;
@@ -646,14 +652,7 @@ class GhOrderService
     private function resolveAddressForUpdate(GhOrder $order, GhCustomer $customer, array $data): GhCustomerAddress
     {
         if (! empty($data['address_id'])) {
-            $address = GhCustomerAddress::query()->find((int) $data['address_id']);
-            if ($address === null || (int) $address->customer_id !== (int) $customer->id) {
-                throw ValidationException::withMessages([
-                    'address_id' => [__('gh.errors.address_not_owned')],
-                ]);
-            }
-
-            return $address;
+            return $this->addresses->assertOwnedAndServiceable($customer, (int) $data['address_id']);
         }
 
         if (! empty($data['new_address']) && is_array($data['new_address'])) {

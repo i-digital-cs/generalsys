@@ -10,6 +10,7 @@ use App\Models\GeneralHouse\GhFinancialCorrection;
 use App\Models\GeneralHouse\GhInvoice;
 use App\Models\GeneralHouse\GhOrder;
 use App\Models\GeneralHouse\GhPayment;
+use App\Models\GeneralHouse\GhPriceList;
 use App\Models\GeneralHouse\GhProduct;
 use App\Models\GeneralHouse\GhProductOffering;
 use App\Models\GeneralHouse\GhRefund;
@@ -62,7 +63,9 @@ final class GhServiceMenu
     {
         return match ($route) {
             'portal.service' => AppModule::mayAccessModule($user, AppModule::SERVICE),
+            // GH-05: Customer Care is denied daily valuation even with Service assignment.
             'valuation.sheets.index' => AppModule::mayAccessModule($user, AppModule::SERVICE)
+                && ! $user->isCustomerCare()
                 && Gate::forUser($user)->allows('viewAny', ValuationSheet::class),
             'gh.dashboard' => GhCatalogAccess::mayManage($user),
             'gh.settings' => GhCatalogAccess::mayManage($user),
@@ -73,6 +76,7 @@ final class GhServiceMenu
             'gh.customers.index' => Gate::forUser($user)->allows('viewAny', GhCustomer::class),
             'gh.zones.index' => Gate::forUser($user)->allows('viewAny', GhZone::class),
             'gh.contracts.index' => Gate::forUser($user)->allows('viewAny', GhB2bContract::class),
+            'gh.price-lists.index' => Gate::forUser($user)->allows('viewAny', GhPriceList::class),
             'gh.orders.index' => Gate::forUser($user)->allows('viewAny', GhOrder::class),
             'gh.orders.create' => Gate::forUser($user)->allows('create', GhOrder::class),
             'gh.invoices.index' => Gate::forUser($user)->allows('viewAny', GhInvoice::class),
@@ -98,8 +102,8 @@ final class GhServiceMenu
             'gh.driver.pickup',
             'gh.driver.delivery' => GhOrderAccess::mayUseDriverWorkspace($user),
             default => str_starts_with($route, 'gh.')
-                ? GhCatalogAccess::mayManage($user)
-                : AppModule::mayAccessModule($user, AppModule::SERVICE),
+                ? GhCatalogAccess::mayOperate($user)
+                : (AppModule::mayAccessModule($user, AppModule::SERVICE) && ! $user->isCustomerCare()),
         };
     }
 

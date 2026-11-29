@@ -11,7 +11,7 @@ class ReassignGhDriverRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return GhOrderAccess::mayManage($this->user());
+        return GhOrderAccess::mayAssignDrivers($this->user());
     }
 
     /** @return array<string, mixed> */

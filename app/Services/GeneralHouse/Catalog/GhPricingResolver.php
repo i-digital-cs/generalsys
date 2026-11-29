@@ -5,6 +5,8 @@ namespace App\Services\GeneralHouse\Catalog;
 use App\Models\GeneralHouse\GhB2bContract;
 use App\Models\GeneralHouse\GhB2bContractOffering;
 use App\Models\GeneralHouse\GhCustomer;
+use App\Models\GeneralHouse\GhCustomerOfferingPrice;
+use App\Models\GeneralHouse\GhPriceListOffering;
 use App\Models\GeneralHouse\GhProductOffering;
 use App\Support\GeneralHouse\GhCatalogStatus;
 use App\Support\GeneralHouse\GhContractStatus;
@@ -16,11 +18,20 @@ use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Phase 2 price/catalog resolution for a customer on a given date.
- * Does not implement invoice VAT or min-order surcharge math.
+ * Phase 2 / GH-14 price/catalog resolution for a customer on a given date.
+ * B2C precedence (Option C): CUSTOMER_OVERRIDE → PRICE_LIST → STANDARD.
+ * B2B: CONTRACT only. Does not implement invoice VAT or min-order surcharge math.
  */
 class GhPricingResolver
 {
+    public const SOURCE_STANDARD = 'STANDARD';
+
+    public const SOURCE_PRICE_LIST = 'PRICE_LIST';
+
+    public const SOURCE_CUSTOMER_OVERRIDE = 'CUSTOMER_OVERRIDE';
+
+    public const SOURCE_CONTRACT = 'CONTRACT';
+
     public function __construct(
         private readonly GhSellableCatalogService $sellable,
     ) {}
@@ -28,19 +39,25 @@ class GhPricingResolver
     /**
      * Offerings available to the customer with resolved unit prices.
      *
-     * @return Collection<int, array{offering: GhProductOffering, unit_price: string, currency: string, source: 'STANDARD'|'CONTRACT'}>
+     * @return Collection<int, array{offering: GhProductOffering, unit_price: string, currency: string, source: string}>
      */
     public function availableOfferingsForCustomer(GhCustomer $customer, Carbon|string|null $onDate = null): Collection
     {
         $day = $onDate === null ? Carbon::today() : Carbon::parse($onDate)->startOfDay();
 
         if ($customer->type === GhCustomerType::B2C) {
-            return $this->sellable->activeOfferings()->map(fn (GhProductOffering $o) => [
-                'offering' => $o,
-                'unit_price' => GhMoney::of((string) $o->standard_price),
-                'currency' => $o->currency ?: 'AED',
-                'source' => 'STANDARD',
-            ]);
+            $customer->loadMissing(['priceList', 'offeringPrices']);
+
+            return $this->sellable->activeOfferings()->map(function (GhProductOffering $o) use ($customer, $day) {
+                $resolved = $this->resolveB2cPrice($customer, $o, $day);
+
+                return [
+                    'offering' => $o,
+                    'unit_price' => $resolved['unit_price'],
+                    'currency' => $resolved['currency'],
+                    'source' => $resolved['source'],
+                ];
+            });
         }
 
         $contract = $this->activeContractFor($customer, $day);
@@ -250,7 +267,7 @@ class GhPricingResolver
     }
 
     /**
-     * @return array{unit_price: string, currency: string, source: 'STANDARD'|'CONTRACT'}
+     * @return array{unit_price: string, currency: string, source: string}
      */
     public function resolvePrice(GhCustomer $customer, GhProductOffering $offering, Carbon|string|null $onDate = null): array
     {
@@ -263,11 +280,9 @@ class GhPricingResolver
         }
 
         if ($customer->type === GhCustomerType::B2C) {
-            return [
-                'unit_price' => GhMoney::of((string) $offering->standard_price),
-                'currency' => $offering->currency ?: 'AED',
-                'source' => 'STANDARD',
-            ];
+            $customer->loadMissing(['priceList', 'offeringPrices']);
+
+            return $this->resolveB2cPrice($customer, $offering, $day);
         }
 
         $contract = $this->activeContractFor($customer, $day);
@@ -292,7 +307,56 @@ class GhPricingResolver
         return [
             'unit_price' => GhMoney::of((string) $row->contract_price),
             'currency' => $row->currency ?: 'AED',
-            'source' => 'CONTRACT',
+            'source' => self::SOURCE_CONTRACT,
+        ];
+    }
+
+    /**
+     * GH-14 Option C: Customer Override → Price List → Standard Catalog.
+     *
+     * @return array{unit_price: string, currency: string, source: string}
+     */
+    private function resolveB2cPrice(GhCustomer $customer, GhProductOffering $offering, Carbon $day): array
+    {
+        $override = $customer->relationLoaded('offeringPrices')
+            ? $customer->offeringPrices->first(
+                fn (GhCustomerOfferingPrice $row) => (int) $row->offering_id === (int) $offering->id
+                    && $row->status === GhCatalogStatus::ACTIVE
+            )
+            : GhCustomerOfferingPrice::query()
+                ->where('customer_id', $customer->id)
+                ->where('offering_id', $offering->id)
+                ->where('status', GhCatalogStatus::ACTIVE)
+                ->first();
+
+        if ($override !== null) {
+            return [
+                'unit_price' => GhMoney::of((string) $override->unit_price),
+                'currency' => $override->currency ?: 'AED',
+                'source' => self::SOURCE_CUSTOMER_OVERRIDE,
+            ];
+        }
+
+        $list = $customer->priceList;
+        if ($list !== null && $list->isActive()) {
+            $listRow = GhPriceListOffering::query()
+                ->where('price_list_id', $list->id)
+                ->where('offering_id', $offering->id)
+                ->where('status', GhCatalogStatus::ACTIVE)
+                ->first();
+            if ($listRow !== null) {
+                return [
+                    'unit_price' => GhMoney::of((string) $listRow->unit_price),
+                    'currency' => $listRow->currency ?: 'AED',
+                    'source' => self::SOURCE_PRICE_LIST,
+                ];
+            }
+        }
+
+        return [
+            'unit_price' => GhMoney::of((string) $offering->standard_price),
+            'currency' => $offering->currency ?: 'AED',
+            'source' => self::SOURCE_STANDARD,
         ];
     }
 

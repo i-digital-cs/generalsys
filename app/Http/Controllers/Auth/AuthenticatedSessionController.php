@@ -43,7 +43,11 @@ class AuthenticatedSessionController extends Controller
         // Apply the user's stored language preference (T-1.2).
         $request->session()->put('locale', $user->language_preference);
 
-        return redirect()->to($this->redirector->urlFor($user));
+        // Attendance-only: consume intended when it is the safe GET /clock page.
+        $intended = $request->session()->pull('url.intended');
+        $intended = is_string($intended) ? $intended : null;
+
+        return redirect()->to($this->redirector->urlFor($user, $intended));
     }
 
     public function destroy(Request $request): RedirectResponse

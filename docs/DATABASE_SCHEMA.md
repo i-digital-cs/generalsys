@@ -19,7 +19,7 @@ CREATE TABLE users (
     job_title_en            VARCHAR(150) NULL,
     email                   VARCHAR(190) NOT NULL UNIQUE,
     password                VARCHAR(255) NOT NULL,
-    role                    ENUM('MANAGER','TEAM_LEADER','EMPLOYEE','ACCOUNTANT','ASSISTANT','DRIVER','SALES') NOT NULL DEFAULT 'EMPLOYEE',
+    role                    ENUM('MANAGER','TEAM_LEADER','EMPLOYEE','ACCOUNTANT','ASSISTANT','DRIVER','SALES','CUSTOMER_CARE') NOT NULL DEFAULT 'EMPLOYEE',
     can_confirm_gross_loss  TINYINT(1) NOT NULL DEFAULT 0, -- capability gross.loss.confirm for SALES (Manager/Accountant always)
     currency                ENUM('EGP','AED') NOT NULL,
     language_preference     ENUM('ar','en') NOT NULL DEFAULT 'ar',
@@ -1212,6 +1212,20 @@ CREATE TABLE gross_shipment_allocations (
 );
 ```
 
+## 22b. Laravel database notifications (shared layout)
+
+Standard Laravel `notifications` table (UUID primary key, morph `notifiable`, JSON `data`, nullable `read_at`).
+
+```sql
+-- morphs('notifiable') creates:
+INDEX notifications_notifiable_type_notifiable_id_index (notifiable_type, notifiable_id)
+
+-- P1 2026_11_23_165000 — navbar unreadNotifications()->count() (read_at IS NULL):
+INDEX notifications_notifiable_unread_index (notifiable_type, notifiable_id, read_at)
+```
+
+Navbar (every authenticated page) runs unread `COUNT` + latest 5 by `created_at DESC`. Do not prune notification rows without a separate owner-approved task.
+
 ## Indexing & Performance Rules (Hostinger shared hosting)
 
 - Every FK is indexed (shown above); monthly reporting queries hit `idx_att_user_month` and `uq_pay_user_month`.
@@ -1337,8 +1351,43 @@ Migration: `2026_10_25_200000_create_gh_catalog_tables.php`. Admin UI: `/service
 ## 25. General House customers, zones & B2B contracts (Phase GH-2)
 
 ```sql
+CREATE TABLE gh_emirates (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    name_ar VARCHAR(120) NOT NULL,
+    name_en VARCHAR(120) NOT NULL,
+    status ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
+    sort_order INT UNSIGNED NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NULL,
+    updated_at TIMESTAMP NULL,
+    UNIQUE KEY uq_gh_emirate_name_en (name_en),
+    UNIQUE KEY uq_gh_emirate_name_ar (name_ar),
+    INDEX idx_gh_emirate_status_sort (status, sort_order)
+);
+
+-- Generic geographic hierarchy (A1–A3). Coexists with gh_emirates until A4 retirement.
+-- parent_scope = IFNULL(parent_id, 0) so root sibling uniqueness works on MySQL.
+CREATE TABLE gh_geo_areas (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    parent_id BIGINT UNSIGNED NULL,
+    parent_scope BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    name_ar VARCHAR(120) NOT NULL,
+    name_en VARCHAR(120) NOT NULL,
+    type VARCHAR(60) NOT NULL, -- extensible string (country|emirate|area|…); not a DB enum
+    status ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
+    sort_order INT UNSIGNED NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NULL,
+    updated_at TIMESTAMP NULL,
+    UNIQUE KEY uq_gh_geo_sibling_name_en (parent_scope, name_en),
+    UNIQUE KEY uq_gh_geo_sibling_name_ar (parent_scope, name_ar),
+    INDEX idx_gh_geo_parent_status_sort (parent_id, status, sort_order),
+    INDEX idx_gh_geo_type_status (type, status),
+    CONSTRAINT fk_gh_geo_parent FOREIGN KEY (parent_id) REFERENCES gh_geo_areas(id) ON DELETE RESTRICT
+);
+
 CREATE TABLE gh_zones (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    emirate_id BIGINT UNSIGNED NULL, -- legacy dual-write; nullable when no Emirate ancestor (compat 2026_11_23_152000)
+    geo_area_id BIGINT UNSIGNED NULL, -- A3 nullable; NOT NULL deferred to A4
     name_ar VARCHAR(120) NOT NULL,
     name_en VARCHAR(120) NOT NULL,
     min_order_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
@@ -1347,7 +1396,13 @@ CREATE TABLE gh_zones (
     sort_order INT UNSIGNED NOT NULL DEFAULT 0,
     created_at TIMESTAMP NULL,
     updated_at TIMESTAMP NULL,
-    INDEX idx_gh_zone_status_sort (status, sort_order)
+    UNIQUE KEY uq_gh_zone_emirate_name_en (emirate_id, name_en),
+    UNIQUE KEY uq_gh_zone_emirate_name_ar (emirate_id, name_ar),
+    INDEX idx_gh_zone_status_sort (status, sort_order),
+    INDEX idx_gh_zone_emirate_status_sort (emirate_id, status, sort_order),
+    INDEX idx_gh_zone_geo_status (geo_area_id, status),
+    CONSTRAINT fk_gh_zone_emirate FOREIGN KEY (emirate_id) REFERENCES gh_emirates(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_gh_zone_geo_area FOREIGN KEY (geo_area_id) REFERENCES gh_geo_areas(id) ON DELETE RESTRICT
 );
 
 CREATE TABLE gh_customers (
@@ -1362,11 +1417,13 @@ CREATE TABLE gh_customers (
     tax_registration_number VARCHAR(80) NULL,
     status ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
     notes TEXT NULL,
+    price_list_id BIGINT UNSIGNED NULL, -- GH-14: optional reusable B2C price list (FK below)
     created_at TIMESTAMP NULL,
     updated_at TIMESTAMP NULL,
     INDEX idx_gh_customer_type_status (type, status),
     INDEX idx_gh_customer_phone (phone),
     INDEX idx_gh_customer_email (email)
+    -- FK fk_gh_customers_price_list → gh_price_lists(id) ON DELETE SET NULL (migration 2026_11_25_120000)
 );
 
 CREATE TABLE gh_customer_addresses (
@@ -1422,7 +1479,56 @@ CREATE TABLE gh_b2b_contract_offerings (
 );
 ```
 
-Migration: `2026_10_25_210000_create_gh_customers_zones_contracts_tables.php`. Pricing resolution: `GhPricingResolver` (contract overrides standard; inactive catalog chain excluded). Invoice surcharge math deferred to Phase 5.
+Migration: `2026_10_25_210000_create_gh_customers_zones_contracts_tables.php`. Pricing resolution: `GhPricingResolver` (B2B: contract overrides standard; B2C GH-14: CUSTOMER_OVERRIDE → PRICE_LIST → STANDARD; inactive catalog chain excluded). Invoice surcharge math deferred to Phase 5.
+
+### GH-14 — Individual (B2C) special pricing (Option C)
+
+Reusable price lists + per-customer offering overrides. **B2B contracts unchanged.** Issued invoice line snapshots remain immutable.
+
+```sql
+CREATE TABLE gh_price_lists (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    name_ar VARCHAR(190) NOT NULL,
+    name_en VARCHAR(190) NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE', -- ACTIVE|INACTIVE
+    notes TEXT NULL,
+    created_at TIMESTAMP NULL,
+    updated_at TIMESTAMP NULL,
+    INDEX idx_gh_price_lists_status_name (status, name_ar)
+);
+
+CREATE TABLE gh_price_list_offerings (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    price_list_id BIGINT UNSIGNED NOT NULL,
+    offering_id BIGINT UNSIGNED NOT NULL,
+    unit_price DECIMAL(12,2) NOT NULL,
+    currency CHAR(3) NOT NULL DEFAULT 'AED',
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    created_at TIMESTAMP NULL,
+    updated_at TIMESTAMP NULL,
+    UNIQUE KEY uq_gh_plo_list_offering (price_list_id, offering_id),
+    INDEX idx_gh_plo_list_status (price_list_id, status),
+    CONSTRAINT fk_gh_plo_list FOREIGN KEY (price_list_id) REFERENCES gh_price_lists(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_gh_plo_offering FOREIGN KEY (offering_id) REFERENCES gh_product_offerings(id) ON DELETE RESTRICT
+);
+
+CREATE TABLE gh_customer_offering_prices (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    customer_id BIGINT UNSIGNED NOT NULL,
+    offering_id BIGINT UNSIGNED NOT NULL,
+    unit_price DECIMAL(12,2) NOT NULL,
+    currency CHAR(3) NOT NULL DEFAULT 'AED',
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    created_at TIMESTAMP NULL,
+    updated_at TIMESTAMP NULL,
+    UNIQUE KEY uq_gh_cop_customer_offering (customer_id, offering_id),
+    INDEX idx_gh_cop_customer_status (customer_id, status),
+    CONSTRAINT fk_gh_cop_customer FOREIGN KEY (customer_id) REFERENCES gh_customers(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_gh_cop_offering FOREIGN KEY (offering_id) REFERENCES gh_product_offerings(id) ON DELETE RESTRICT
+);
+```
+
+Migration: `2026_11_25_120000_gh14_individual_special_pricing.php` (also adds `gh_customers.price_list_id` nullable FK → `gh_price_lists`, `nullOnDelete`). Manager-only UI via `GhPriceListPolicy` / `GhCatalogAccess::mayManage`.
 
 ---
 
@@ -1964,14 +2070,100 @@ CREATE TABLE gh_driver_list_positions (
     list_type VARCHAR(16) NOT NULL,            -- PICKUP | DELIVERY
     order_id BIGINT UNSIGNED NOT NULL,         -- FK gh_orders.id (cascade)
     position INT UNSIGNED NOT NULL DEFAULT 0,
+    operational_group_key VARCHAR(40) NULL,    -- GH-09 route bucket override (NULL = geographic zone)
     created_at TIMESTAMP NULL,
     updated_at TIMESTAMP NULL,
     UNIQUE KEY uq_gh_driver_list_order (driver_user_id, list_type, order_id),
-    KEY idx_gh_driver_list_pos (driver_user_id, list_type, position)
+    KEY idx_gh_driver_list_pos (driver_user_id, list_type, position),
+    KEY idx_gh_dlp_op_group (driver_user_id, list_type, operational_group_key)
+);
+
+CREATE TABLE gh_driver_list_group_positions (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    driver_user_id BIGINT UNSIGNED NOT NULL,
+    list_type VARCHAR(16) NOT NULL,
+    group_key VARCHAR(40) NOT NULL,            -- z{zone_id} | _unassigned
+    position INT UNSIGNED NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NULL,
+    updated_at TIMESTAMP NULL,
+    UNIQUE KEY uq_gh_dlgp_driver_list_group (driver_user_id, list_type, group_key),
+    KEY idx_gh_dlgp_pos (driver_user_id, list_type, position)
+);
+
+CREATE TABLE gh_driver_list_revisions (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    driver_user_id BIGINT UNSIGNED NOT NULL,
+    list_type VARCHAR(16) NOT NULL,
+    revision BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NULL,
+    updated_at TIMESTAMP NULL,
+    UNIQUE KEY uq_gh_dlr_driver_list (driver_user_id, list_type)
+);
+
+CREATE TABLE gh_driver_list_undos (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    driver_user_id BIGINT UNSIGNED NOT NULL,
+    list_type VARCHAR(16) NOT NULL,
+    actor_user_id BIGINT UNSIGNED NULL,
+    before_revision BIGINT UNSIGNED NOT NULL,
+    after_revision BIGINT UNSIGNED NOT NULL,
+    snapshot JSON NOT NULL,                   -- previous groups + order_ids
+    consumed_at TIMESTAMP NULL,
+    created_at TIMESTAMP NULL,
+    updated_at TIMESTAMP NULL,
+    UNIQUE KEY uq_gh_dlu_driver_list (driver_user_id, list_type)
 );
 ```
 
-Written only by `GhDriverListOrderService::reorder`; read by `GhDriverWorkspaceService` (LEFT JOIN, unpositioned tasks sort last).
+GH-09 (legacy): `GhDriverRouteSequenceService` previously wrote `gh_driver_list_*`. **GH-09 V2** replaces ordering authority with a mixed global sequence (below). Legacy tables retained, not independently writable.
+
+### GH-09 V2 — global mixed operational sequence
+
+Migration: `2026_11_25_160000_gh09_v2_global_mixed_ops_sequence.php`. Task identity = `(order_id, task_type)` with `task_type` `PICKUP`|`DELIVERY`. SSOT: `GhOpsGlobalSequenceService`.
+
+```sql
+CREATE TABLE gh_ops_global_revisions (
+    id TINYINT UNSIGNED PRIMARY KEY,           -- singleton id=1
+    revision BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NULL,
+    updated_at TIMESTAMP NULL
+);
+
+CREATE TABLE gh_ops_task_positions (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    order_id BIGINT UNSIGNED NOT NULL,
+    task_type VARCHAR(16) NOT NULL,            -- PICKUP | DELIVERY
+    position INT UNSIGNED NOT NULL DEFAULT 0,
+    operational_group_key VARCHAR(40) NULL,
+    created_at TIMESTAMP NULL,
+    updated_at TIMESTAMP NULL,
+    UNIQUE KEY uq_gh_ops_task (order_id, task_type),
+    KEY idx_gh_ops_task_pos (position),
+    CONSTRAINT fk_gh_ops_task_order FOREIGN KEY (order_id) REFERENCES gh_orders(id) ON DELETE CASCADE
+);
+
+CREATE TABLE gh_ops_task_group_positions (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    group_key VARCHAR(40) NOT NULL,
+    position INT UNSIGNED NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NULL,
+    updated_at TIMESTAMP NULL,
+    UNIQUE KEY uq_gh_ops_task_group (group_key)
+);
+
+CREATE TABLE gh_ops_global_undos (
+    id TINYINT UNSIGNED PRIMARY KEY,           -- singleton id=1
+    actor_user_id BIGINT UNSIGNED NULL,
+    before_revision BIGINT UNSIGNED NOT NULL,
+    after_revision BIGINT UNSIGNED NOT NULL,
+    snapshot JSON NOT NULL,
+    consumed_at TIMESTAMP NULL,
+    created_at TIMESTAMP NULL,
+    updated_at TIMESTAMP NULL
+);
+```
+
+Operational group overrides never change `address_id` / `zone_id` / driver assignment / lifecycle.
 
 ## 30. GNRL Operations — app version policies
 

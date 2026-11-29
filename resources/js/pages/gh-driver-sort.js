@@ -1,10 +1,10 @@
 /**
- * Driver task lists — SortableJS (touch-first) with up/down fallback.
+ * Admin operational sequencing — SortableJS (touch-first) with up/down fallback.
  *
- * V2.4.1: each [data-gh-sortable] area list owns its direct [data-sort-item]
- * children (no cross-area moves). Persistence posts the full board DOM order
- * under [data-gh-board-sort-root] so area-local drags still update the global
- * driver list sequence. Restores DOM if the save fails.
+ * GH-03: managers only. Each [data-gh-sortable] area list owns its direct
+ * [data-sort-item] children (no cross-area moves). Persistence posts the full
+ * board DOM order under [data-gh-board-sort-root] plus driver_user_id.
+ * Restores DOM if the save fails.
  */
 import Sortable from 'sortablejs';
 
@@ -78,7 +78,13 @@ async function flushSave(root) {
     root._pendingSave = null;
     root.dataset.saving = '1';
     const { previousIds, nextIds } = pending;
-    const url = root.dataset.reorderUrl;
+    const url = (root.dataset.reorderUrl || '').trim();
+    if (! url || url === 'undefined') {
+        root.dataset.saving = '0';
+        showError(root);
+
+        return;
+    }
     try {
         const response = await fetch(url, {
             method: 'POST',
@@ -92,6 +98,9 @@ async function flushSave(root) {
             body: JSON.stringify({
                 order_ids: nextIds,
                 previous_order_ids: previousIds,
+                ...(root.dataset.driverUserId
+                    ? { driver_user_id: Number(root.dataset.driverUserId) }
+                    : {}),
             }),
         });
         if (! response.ok) {
@@ -149,9 +158,18 @@ export function initDriverSort() {
         if (container.dataset.sortableReady === '1') {
             return;
         }
+        // GH-09 V2 global sequence owns its own Sortable + apply/undo endpoints.
+        // Never bind legacy board-sort here or fetch() will hit relative "undefined".
+        if (container.closest('[data-gh-sequence-root]')) {
+            return;
+        }
+        const root = boardRoot(container);
+        const reorderUrl = (root.dataset.reorderUrl || '').trim();
+        if (! reorderUrl || reorderUrl === 'undefined') {
+            return;
+        }
         container.dataset.sortableReady = '1';
 
-        const root = boardRoot(container);
         if (! root.dataset.lastSavedOrder) {
             root.dataset.lastSavedOrder = orderIds(boardItems(root)).join(',');
         }

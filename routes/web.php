@@ -46,6 +46,7 @@ use App\Http\Controllers\GeneralHouse\OfferingController as GhOfferingController
 use App\Http\Controllers\GeneralHouse\OrderController as GhOrderController;
 use App\Http\Controllers\GeneralHouse\OrderLogisticsController as GhOrderLogisticsController;
 use App\Http\Controllers\GeneralHouse\PaymentController as GhPaymentController;
+use App\Http\Controllers\GeneralHouse\PriceListController as GhPriceListController;
 use App\Http\Controllers\GeneralHouse\ProductController as GhProductController;
 use App\Http\Controllers\GeneralHouse\RefundController as GhRefundController;
 use App\Http\Controllers\GeneralHouse\ReportController as GhReportController;
@@ -211,10 +212,14 @@ Route::middleware('auth')->group(function () {
         Route::post('/zones', [GhZoneController::class, 'store'])->name('zones.store');
         Route::put('/zones/{zone}', [GhZoneController::class, 'update'])->name('zones.update');
         Route::delete('/zones/{zone}', [GhZoneController::class, 'destroy'])->name('zones.destroy');
+        Route::post('/geo-areas', [GhZoneController::class, 'storeGeo'])->name('geo-areas.store');
+        Route::put('/geo-areas/{geoArea}', [GhZoneController::class, 'updateGeo'])->name('geo-areas.update');
+        Route::delete('/geo-areas/{geoArea}', [GhZoneController::class, 'destroyGeo'])->name('geo-areas.destroy');
 
         Route::get('/customers', [GhCustomerController::class, 'index'])->name('customers.index');
         Route::get('/customers/create', [GhCustomerController::class, 'create'])->name('customers.create');
         Route::get('/customers/lookup', [GhCustomerController::class, 'lookup'])->middleware('throttle:60,1')->name('customers.lookup');
+        Route::get('/customers/search', [GhCustomerController::class, 'search'])->middleware('throttle:60,1')->name('customers.search');
         Route::post('/customers', [GhCustomerController::class, 'store'])->name('customers.store');
         Route::get('/customers/{customer}', [GhCustomerController::class, 'show'])->name('customers.show');
         Route::get('/customers/{customer}/edit', [GhCustomerController::class, 'edit'])->name('customers.edit');
@@ -225,6 +230,19 @@ Route::middleware('auth')->group(function () {
         Route::put('/customers/{customer}/addresses/{address}', [GhCustomerAddressController::class, 'update'])->name('customers.addresses.update');
         Route::delete('/customers/{customer}/addresses/{address}', [GhCustomerAddressController::class, 'destroy'])->name('customers.addresses.destroy');
         Route::post('/customers/{customer}/addresses/{address}/default', [GhCustomerAddressController::class, 'makeDefault'])->name('customers.addresses.default');
+        Route::put('/customers/{customer}/price-list', [GhCustomerController::class, 'assignPriceList'])->name('customers.price-list');
+        Route::post('/customers/{customer}/offering-prices', [GhCustomerController::class, 'storeOfferingPrice'])->name('customers.offering-prices.store');
+        Route::delete('/customers/{customer}/offering-prices/{offeringPrice}', [GhCustomerController::class, 'destroyOfferingPrice'])->name('customers.offering-prices.destroy');
+
+        Route::get('/price-lists', [GhPriceListController::class, 'index'])->name('price-lists.index');
+        Route::get('/price-lists/create', [GhPriceListController::class, 'create'])->name('price-lists.create');
+        Route::post('/price-lists', [GhPriceListController::class, 'store'])->name('price-lists.store');
+        Route::get('/price-lists/{priceList}', [GhPriceListController::class, 'show'])->name('price-lists.show');
+        Route::get('/price-lists/{priceList}/edit', [GhPriceListController::class, 'edit'])->name('price-lists.edit');
+        Route::put('/price-lists/{priceList}', [GhPriceListController::class, 'update'])->name('price-lists.update');
+        Route::delete('/price-lists/{priceList}', [GhPriceListController::class, 'destroy'])->name('price-lists.destroy');
+        Route::post('/price-lists/{priceList}/offerings', [GhPriceListController::class, 'storeOffering'])->name('price-lists.offerings.store');
+        Route::delete('/price-lists/{priceList}/offerings/{priceListOffering}', [GhPriceListController::class, 'destroyOffering'])->name('price-lists.offerings.destroy');
 
         Route::get('/contracts', [GhContractController::class, 'index'])->name('contracts.index');
         Route::get('/contracts/create', [GhContractController::class, 'create'])->name('contracts.create');
@@ -239,6 +257,12 @@ Route::middleware('auth')->group(function () {
 
         // Phase GH-3 — order management (operational; not invoices)
         Route::get('/orders', [GhOrderController::class, 'index'])->name('orders.index');
+        Route::post('/orders/sequence/apply', [GhOrderController::class, 'applySequence'])
+            ->middleware('throttle:60,1')
+            ->name('orders.sequence.apply');
+        Route::post('/orders/sequence/undo', [GhOrderController::class, 'undoSequence'])
+            ->middleware('throttle:60,1')
+            ->name('orders.sequence.undo');
         Route::get('/orders/create', [GhOrderController::class, 'create'])->name('orders.create');
         Route::post('/orders', [GhOrderController::class, 'store'])->name('orders.store');
         Route::get('/orders/{order}', [GhOrderController::class, 'show'])->name('orders.show');
@@ -344,6 +368,13 @@ Route::middleware('auth')->group(function () {
         Route::get('/driver/history', [GhDriverWorkspaceController::class, 'history'])->name('driver.history');
         Route::get('/driver/pickup/{order}', [GhDriverWorkspaceController::class, 'pickup'])->name('driver.pickup');
         Route::get('/driver/delivery/{order}', [GhDriverWorkspaceController::class, 'delivery'])->name('driver.delivery');
+        // GH-11 — driver quick-action modal context (read-only JSON)
+        Route::get('/driver/pickup/{order}/quick', [GhDriverWorkspaceController::class, 'pickupQuick'])
+            ->middleware('throttle:60,1')
+            ->name('driver.pickup.quick');
+        Route::get('/driver/delivery/{order}/quick', [GhDriverWorkspaceController::class, 'deliveryQuick'])
+            ->middleware('throttle:60,1')
+            ->name('driver.delivery.quick');
         Route::post('/driver/reorder-pickups', [GhDriverWorkspaceController::class, 'reorderPickups'])->middleware('throttle:60,1')->name('driver.reorder-pickups');
         Route::post('/driver/reorder-deliveries', [GhDriverWorkspaceController::class, 'reorderDeliveries'])->middleware('throttle:60,1')->name('driver.reorder-deliveries');
     });
@@ -613,6 +644,11 @@ Route::middleware(['auth', 'role:EMPLOYEE,ACCOUNTANT,ASSISTANT,SALES'])->group(f
 // Clock — all staff roles including DRIVER + SALES (T-7.8)
 Route::middleware(['auth', 'role:EMPLOYEE,TEAM_LEADER,MANAGER,ACCOUNTANT,ASSISTANT,DRIVER,SALES'])->group(function () {
     Route::get('/clock', [ClockController::class, 'show'])->name('employee.clock');
+    // GET/HEAD recovery: mistaken navigation must never punch (405 → safe redirect).
+    Route::match(['GET', 'HEAD'], '/clock/in', [ClockController::class, 'recoverMistakenGet'])
+        ->name('employee.clock.in.recover');
+    Route::match(['GET', 'HEAD'], '/clock/out', [ClockController::class, 'recoverMistakenGet'])
+        ->name('employee.clock.out.recover');
     Route::post('/clock/in', [ClockController::class, 'clockIn'])->name('employee.clock.in');
     Route::post('/clock/out', [ClockController::class, 'clockOut'])->name('employee.clock.out');
     Route::post('/clock/field-photos', [ClockController::class, 'storeFieldPhotos'])

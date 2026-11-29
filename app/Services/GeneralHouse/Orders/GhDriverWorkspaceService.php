@@ -67,15 +67,15 @@ class GhDriverWorkspaceService
      */
     private function orderedByPosition(Builder $query, User $driver, string $listType): Builder
     {
+        // GH-09 V2: project from canonical mixed global sequence (task_type = list type).
         return $query
             ->select('gh_orders.*')
-            ->leftJoin('gh_driver_list_positions as dlp', function ($join) use ($driver, $listType) {
-                $join->on('dlp.order_id', '=', 'gh_orders.id')
-                    ->where('dlp.driver_user_id', '=', (int) $driver->id)
-                    ->where('dlp.list_type', '=', $listType);
+            ->leftJoin('gh_ops_task_positions as otp', function ($join) use ($listType) {
+                $join->on('otp.order_id', '=', 'gh_orders.id')
+                    ->where('otp.task_type', '=', $listType);
             })
-            ->orderByRaw('dlp.position IS NULL')
-            ->orderBy('dlp.position');
+            ->orderByRaw('otp.position IS NULL')
+            ->orderBy('otp.position');
     }
 
     /**

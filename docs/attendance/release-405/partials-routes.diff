@@ -1,0 +1,16 @@
+diff --git a/routes/web.php b/routes/web.php
+--- a/routes/web.php
++++ b/routes/web.php
+@@ -613,7 +613,12 @@
+ // Clock — all staff roles including DRIVER + SALES (T-7.8)
+ Route::middleware(['auth', 'role:EMPLOYEE,TEAM_LEADER,MANAGER,ACCOUNTANT,ASSISTANT,DRIVER,SALES'])->group(function () {
+     Route::get('/clock', [ClockController::class, 'show'])->name('employee.clock');
++    // GET/HEAD recovery: mistaken navigation must never punch (405 → safe redirect).
++    Route::match(['GET', 'HEAD'], '/clock/in', [ClockController::class, 'recoverMistakenGet'])
++        ->name('employee.clock.in.recover');
++    Route::match(['GET', 'HEAD'], '/clock/out', [ClockController::class, 'recoverMistakenGet'])
++        ->name('employee.clock.out.recover');
+     Route::post('/clock/in', [ClockController::class, 'clockIn'])->name('employee.clock.in');
+     Route::post('/clock/out', [ClockController::class, 'clockOut'])->name('employee.clock.out');
+     Route::post('/clock/field-photos', [ClockController::class, 'storeFieldPhotos'])
+         ->name('employee.clock.field-photos');

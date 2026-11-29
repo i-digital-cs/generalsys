@@ -19,6 +19,7 @@ class UpdateGhZoneRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'geo_area_id' => ['required', 'integer', 'exists:gh_geo_areas,id'],
             'name_ar' => ['required', 'string', 'max:120'],
             'name_en' => ['required', 'string', 'max:120'],
             'min_order_amount' => ['required', 'numeric', 'min:0', 'decimal:0,2'],

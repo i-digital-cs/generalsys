@@ -8,7 +8,7 @@
         ? route('gh.driver.delivery', $order)
         : route('gh.driver.pickup', $order);
     $addr = $order->address;
-    $addrLine = collect([$addr?->building, $addr?->street, $addr?->area])->filter()->implode(', ');
+    $addrLine = $addr?->fullAddressText() ?? '';
     $name = $order->customer?->localizedName();
     $customerType = $order->customer?->type;
     $window = \App\Support\GeneralHouse\GhDateTimePresenter::format($order->pickup_starts_at) ?? '—';

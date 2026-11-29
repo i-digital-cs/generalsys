@@ -24,6 +24,7 @@ return [
         ['key' => 'nav.gh_customers', 'route' => 'gh.customers.index', 'icon' => 'bi-people'],
         ['key' => 'nav.gh_zones', 'route' => 'gh.zones.index', 'icon' => 'bi-geo-alt'],
         ['key' => 'nav.gh_contracts', 'route' => 'gh.contracts.index', 'icon' => 'bi-file-earmark-text'],
+        ['key' => 'nav.gh_price_lists', 'route' => 'gh.price-lists.index', 'icon' => 'bi-cash-stack'],
 
         ['type' => 'heading', 'key' => 'nav.gh_section_orders'],
         ['key' => 'nav.gh_orders', 'route' => 'gh.orders.index', 'icon' => 'bi-clipboard-check'],

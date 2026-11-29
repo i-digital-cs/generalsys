@@ -8,16 +8,29 @@ use App\Http\Requests\GeneralHouse\UpdateGhCustomerAddressRequest;
 use App\Models\GeneralHouse\GhCustomer;
 use App\Models\GeneralHouse\GhCustomerAddress;
 use App\Services\GeneralHouse\Customers\GhCustomerAddressService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 
 class CustomerAddressController extends Controller
 {
     public function __construct(private readonly GhCustomerAddressService $addresses) {}
 
-    public function store(StoreGhCustomerAddressRequest $request, GhCustomer $customer): RedirectResponse
+    public function store(StoreGhCustomerAddressRequest $request, GhCustomer $customer): RedirectResponse|JsonResponse
     {
         $this->authorize('update', $customer);
-        $this->addresses->create($customer, $request->validated());
+        $address = $this->addresses->create($customer, $request->validated());
+
+        if ($request->expectsJson()) {
+            $customer->unsetRelation('addresses');
+            $cards = $this->addresses->orderSelectionCards($customer->fresh());
+            $card = collect($cards)->firstWhere('id', $address->id);
+
+            return response()->json([
+                'data' => $card,
+                'addresses' => $cards,
+                'preferred_address_id' => $this->addresses->preferredSelectableAddressId($cards),
+            ], 201);
+        }
 
         return redirect()
             ->route('gh.customers.show', $customer)

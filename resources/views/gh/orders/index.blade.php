@@ -6,6 +6,7 @@
     @php
         $secondaryOpen = filled($filters['zone_id'] ?? null)
             || filled($filters['pickup_driver_id'] ?? null)
+            || filled($filters['delivery_driver_id'] ?? null)
             || filled($filters['status'] ?? null)
             || filled($filters['created_from'] ?? null)
             || filled($filters['created_to'] ?? null)
@@ -19,6 +20,14 @@
                 <p class="text-body-secondary small mb-0">{{ __('gh.orders.subtitle') }}</p>
             </div>
             <div class="d-flex flex-wrap gap-2">
+                @if (! ($board['sequencing_mode'] ?? false) && \App\Support\GeneralHouse\GhOrderAccess::mayOperate(auth()->user())
+                    && in_array($board['tab'] ?? '', ['daily', 'pickup', 'delivery'], true))
+                    <a href="{{ route('gh.orders.index', [
+                            'tab' => ($board['tab'] ?? '') === 'daily' ? 'daily' : $board['tab'],
+                            'mode' => 'sequence',
+                        ]) }}"
+                       class="gh-board-btn">{{ __('gh.board.reorder_orders') }}</a>
+                @endif
                 @can('create', App\Models\GeneralHouse\GhOrder::class)
                     <a href="{{ route('gh.orders.create') }}" class="gh-board-btn">{{ __('gh.orders.create') }}</a>
                 @endcan
@@ -74,6 +83,15 @@
                                 </select>
                             </div>
                             <div class="gh-board-filter-field">
+                                <label class="form-label mb-1" for="delivery_driver_id">{{ __('gh.orders.delivery_driver') }}</label>
+                                <select id="delivery_driver_id" name="delivery_driver_id" class="form-select form-select-sm">
+                                    <option value="">{{ __('general.all') }}</option>
+                                    @foreach ($drivers as $driver)
+                                        <option value="{{ $driver->id }}" @selected((string) ($filters['delivery_driver_id'] ?? '') === (string) $driver->id)>{{ $driver->localizedName() }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="gh-board-filter-field">
                                 <label class="form-label mb-1" for="status">{{ __('gh.orders.status') }}</label>
                                 <select id="status" name="status" class="form-select form-select-sm">
                                     <option value="">{{ __('general.all') }}</option>
@@ -106,15 +124,20 @@
             </div>
         </div>
 
-        @include('gh.partials.order-board-groups', [
-            'groups' => $board['groups'],
-            'role' => 'admin',
-            'sortable' => false,
-        ])
+        @if ($board['sequencing_mode'] ?? false)
+            @include('gh.partials.order-board-sequence-global', ['board' => $board])
+        @else
+            @include('gh.partials.order-board-groups', [
+                'groups' => $board['groups'],
+                'role' => 'admin',
+                'sortable' => false,
+                'enableCustomerStacks' => ($board['tab'] ?? '') === 'daily',
+            ])
 
-        @include('gh.partials.order-board-pager', [
-            'pager' => $board['pager'] ?? null,
-            'baseUrl' => route('gh.orders.index'),
-        ])
+            @include('gh.partials.order-board-pager', [
+                'pager' => $board['pager'] ?? null,
+                'baseUrl' => route('gh.orders.index'),
+            ])
+        @endif
     </div>
 @endsection

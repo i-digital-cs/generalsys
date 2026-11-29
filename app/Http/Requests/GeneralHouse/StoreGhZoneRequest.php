@@ -19,8 +19,9 @@ class StoreGhZoneRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name_ar' => ['required', 'string', 'max:120'],
-            'name_en' => ['required', 'string', 'max:120'],
+            'geo_area_id' => ['required', 'integer', 'exists:gh_geo_areas,id'],
+            'name_ar' => ['nullable', 'string', 'max:120'],
+            'name_en' => ['nullable', 'string', 'max:120'],
             'min_order_amount' => ['required', 'numeric', 'min:0', 'decimal:0,2'],
             'min_order_policy' => ['required', Rule::in(GhMinOrderPolicy::ALL)],
             'status' => ['required', Rule::in(GhCatalogStatus::ALL)],

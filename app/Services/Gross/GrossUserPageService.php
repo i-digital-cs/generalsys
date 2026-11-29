@@ -62,6 +62,7 @@ class GrossUserPageService
 
         $keys = match ($user->role) {
             User::ROLE_SALES => config('gross_pages.defaults_sales', []),
+            User::ROLE_CUSTOMER_CARE => config('gross_pages.defaults_customer_care', []),
             User::ROLE_ACCOUNTANT => config('gross_pages.defaults_accountant', []),
             default => [],
         };

@@ -6,16 +6,20 @@ use App\Models\GeneralHouse\GhCustomer;
 use App\Models\GeneralHouse\GhZone;
 use App\Services\GeneralHouse\Customers\GhCustomerAddressService;
 use App\Services\GeneralHouse\Customers\GhCustomerService;
+use App\Services\GeneralHouse\Customers\GhGeoAreaService;
+use App\Services\GeneralHouse\Customers\GhZoneService;
 use App\Services\GeneralHouse\Import\GhImportRowException;
 use App\Support\GeneralHouse\GhCustomerType;
+use Illuminate\Validation\ValidationException;
 
 class CustomerImporter extends AbstractGhImporter
 {
-    private const ADDRESS_FIELDS = ['zone_name_en', 'label', 'building', 'street', 'area', 'directions'];
+    private const ADDRESS_FIELDS = ['geo_path_en', 'zone_name_en', 'label', 'building', 'street', 'area', 'directions'];
 
     public function __construct(
         private readonly GhCustomerService $customers,
         private readonly GhCustomerAddressService $addresses,
+        private readonly GhZoneService $zones,
     ) {}
 
     public function entityKey(): string
@@ -37,7 +41,7 @@ class CustomerImporter extends AbstractGhImporter
     {
         return [
             'type', 'name_ar', 'name_en', 'phone', 'email', 'billing_name', 'billing_address', 'tax_registration_number', 'status', 'notes',
-            'zone_name_en', 'label', 'building', 'street', 'area', 'directions', 'is_default',
+            'geo_path_en', 'zone_name_en', 'label', 'building', 'street', 'area', 'directions', 'is_default',
         ];
     }
 
@@ -49,12 +53,11 @@ class CustomerImporter extends AbstractGhImporter
     public function exampleRows(): array
     {
         return [
-            ['B2C', 'أحمد علي', 'Ahmed Ali', '971501234567', 'ahmed@example.com', '', '', '', 'ACTIVE', 'يفضل الاتصال قبل الوصول', 'Dubai City', 'Home', 'Villa 12', 'Al Wasl Road', 'Jumeirah', 'Near the mosque', '1'],
-            ['B2C', 'سارة محمد', 'Sara Mohammed', '971502223344', '', '', '', '', 'ACTIVE', '', 'Sharjah', 'Apartment', 'Tower B-402', 'Corniche Street', 'Al Majaz', '', '1'],
-            ['B2C', 'خالد حسن', 'Khalid Hassan', '971503334455', 'khalid@example.com', '', '', '', 'ACTIVE', '', '', '', '', '', '', '', ''],
-            ['B2B', 'فندق النخيل', 'Palm Hotel', '971044445555', 'laundry@palmhotel.example', 'Palm Hotel LLC', 'Sheikh Zayed Road, Dubai', '100123456700003', 'ACTIVE', 'عميل شركات', 'Dubai City', 'Main kitchen', 'Palm Tower', 'Sheikh Zayed Road', 'Trade Centre', 'Service entrance', '1'],
-            ['B2B', 'مطعم الواحة', 'Oasis Restaurant', '', 'accounts@oasis.example', 'Oasis Restaurant LLC', 'Al Ain', '', 'ACTIVE', '', 'Al Ain', 'Restaurant', '', 'Main Street', '', '', '1'],
-            ['B2C', 'ليلى إبراهيم', 'Layla Ibrahim', '971505556677', '', '', '', '', 'INACTIVE', '', '', '', '', '', '', '', ''],
+            ['B2C', 'أحمد علي', 'Ahmed Ali', '971501234567', 'ahmed@example.com', '', '', '', 'ACTIVE', '', 'UAE/Dubai/Barcha', 'Barcha', 'Home', 'Villa 12', 'Al Wasl Road', 'Jumeirah', 'Near the mosque', '1'],
+            ['B2C', 'خالد حسن', 'Khalid Hassan', '971503334455', 'khalid@example.com', '', '', '', 'ACTIVE', '', '', '', '', '', '', '', '', ''],
+            ['B2B', 'فندق النخيل', 'Palm Hotel', '971044445555', 'laundry@palmhotel.example', 'Palm Hotel LLC', 'Dubai', '100123456700003', 'ACTIVE', '', 'UAE/Dubai/dubai', 'dubai', 'Main kitchen', 'Palm Tower', 'SZR', '', '', '1'],
+            ['B2C', 'سارة محمد', 'Sara Mohamed', '971507778899', '', '', '', '', 'ACTIVE', '', 'UAE/Sharjah/Al Majaz', 'Al Majaz', 'Office', 'Tower 3', '', '', '', '0'],
+            ['B2B', 'مكتب الأعمال', 'Business Desk LLC', '', 'ops@businessdesk.example', 'Business Desk LLC', 'Abu Dhabi', '100987654300003', 'INACTIVE', '', '', '', '', '', '', '', '', ''],
         ];
     }
 
@@ -73,13 +76,22 @@ class CustomerImporter extends AbstractGhImporter
 
     public function referenceRows(): array
     {
-        $rows = [['type', 'status', 'zone_name_en', 'zone_name_ar']];
-        $zones = GhZone::query()->orderBy('sort_order')->orderBy('name_en')->limit(200)->get(['name_en', 'name_ar']);
+        $rows = [['type', 'status', 'geo_path_en', 'zone_name_en']];
+        $zones = GhZone::query()->with('geoArea')->orderBy('sort_order')->orderBy('name_en')->limit(200)->get();
         $types = GhCustomerType::ALL;
         $statuses = ['ACTIVE', 'INACTIVE'];
         $count = max($zones->count(), count($types), count($statuses));
         for ($i = 0; $i < $count; $i++) {
-            $rows[] = [$types[$i] ?? '', $statuses[$i] ?? '', $zones[$i]->name_en ?? '', $zones[$i]->name_ar ?? ''];
+            $zone = $zones[$i] ?? null;
+            $path = $zone?->geoArea
+                ? str_replace(' › ', '/', app(GhGeoAreaService::class)->breadcrumb($zone->geoArea, 'en'))
+                : '';
+            $rows[] = [
+                $types[$i] ?? '',
+                $statuses[$i] ?? '',
+                $path,
+                $zone?->name_en ?? '',
+            ];
         }
 
         return $rows;
@@ -132,14 +144,25 @@ class CustomerImporter extends AbstractGhImporter
             return null;
         }
 
-        $zoneName = $this->text($data, 'zone_name_en', 120, true);
-        $zoneId = GhZone::query()->whereRaw('LOWER(name_en) = ?', [$this->lower($zoneName)])->value('id');
-        if ($zoneId === null) {
-            throw new GhImportRowException(__('gh.import.errors.zone_not_found', ['name' => $zoneName]));
+        $zoneName = $this->text($data, 'zone_name_en', 120);
+        $geoPath = $this->text($data, 'geo_path_en', 500);
+        if ($zoneName === null && $geoPath === null) {
+            throw new GhImportRowException(__('gh.import.errors.required', ['field' => 'geo_path_en or zone_name_en']));
+        }
+
+        try {
+            $zoneId = $this->zones->resolveIdByGeoPathOrName($zoneName ?? '', $geoPath);
+        } catch (ValidationException $e) {
+            $ambiguous = __('gh.errors.zone_name_ambiguous');
+            $messages = collect($e->errors())->flatten()->all();
+            if (in_array($ambiguous, $messages, true)) {
+                throw new GhImportRowException(__('gh.import.errors.zone_ambiguous', ['name' => $zoneName ?? '']));
+            }
+            throw new GhImportRowException(__('gh.import.errors.zone_not_found', ['name' => $zoneName ?? $geoPath]));
         }
 
         return [
-            'zone_id' => (int) $zoneId,
+            'zone_id' => $zoneId,
             'label' => $this->text($data, 'label', 80, true),
             'building' => $this->text($data, 'building', 120),
             'street' => $this->text($data, 'street', 190),

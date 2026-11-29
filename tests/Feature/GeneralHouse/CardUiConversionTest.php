@@ -24,7 +24,6 @@ class CardUiConversionTest extends TestCase
     {
         return [
             'gh.customers.index' => 'customers',
-            'gh.zones.index' => 'zones',
             'gh.categories.index' => 'categories',
             'gh.products.index' => 'products',
             'gh.treatments.index' => 'treatments',
@@ -83,24 +82,25 @@ class CardUiConversionTest extends TestCase
             ->assertDontSee('table-hr', false);
     }
 
-    public function test_zones_index_renders_card_grid_and_keeps_create_form(): void
+    public function test_zones_index_renders_geo_tree_master_detail(): void
     {
         $manager = User::factory()->manager()->create();
         $this->enableCards($manager);
-        GhZone::factory()->create([
+        $zone = GhZone::factory()->create([
             'name_ar' => 'منطقة',
             'name_en' => 'Zone Card',
             'status' => GhCatalogStatus::ACTIVE,
         ]);
 
         $this->actingAs($manager)
-            ->get(route('gh.zones.index'))
+            ->withSession(['locale' => 'en'])
+            ->get(route('gh.zones.index', ['geo_area_id' => $zone->geo_area_id]))
             ->assertOk()
+            ->assertSee('gh-geo-browse', false)
             ->assertSee('data-gh-card-ui="zones"', false)
-            ->assertSee('gh-record-card', false)
-            ->assertSee('name="name_ar"', false)
-            ->assertSee('Zone Card', false)
-            ->assertDontSee('table-hr', false);
+            ->assertSee('gh-geo-browse__service', false)
+            ->assertSee('gh-geo-child-table', false)
+            ->assertSee('Delivery service', false);
     }
 
     public function test_all_converted_management_indexes_use_card_shell(): void

@@ -237,12 +237,15 @@ document.addEventListener('click', function (event) {
     const pagesHelp = pagesRoot.querySelector('[data-gross-pages-pages-help]');
     const pagesLabel = pagesRoot.querySelector('[data-gross-pages-pages-label]');
     let salesDefaults = [];
+    let customerCareDefaults = [];
     let accountantDefaults = [];
     try {
         salesDefaults = JSON.parse(pagesRoot.dataset.defaultsSales || '[]');
+        customerCareDefaults = JSON.parse(pagesRoot.dataset.defaultsCustomerCare || '[]');
         accountantDefaults = JSON.parse(pagesRoot.dataset.defaultsAccountant || '[]');
     } catch (e) {
         salesDefaults = [];
+        customerCareDefaults = [];
         accountantDefaults = [];
     }
 
@@ -313,6 +316,11 @@ document.addEventListener('click', function (event) {
             if (role.value === 'SALES') {
                 applyDefaults(salesDefaults);
                 if (productCheck) {
+                    productCheck.checked = true;
+                }
+            } else if (role.value === 'CUSTOMER_CARE') {
+                applyDefaults(customerCareDefaults);
+                if (productCheck && customerCareDefaults.length) {
                     productCheck.checked = true;
                 }
             } else if (role.value === 'ACCOUNTANT') {

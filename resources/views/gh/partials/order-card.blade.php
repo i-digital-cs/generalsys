@@ -107,10 +107,33 @@
     <footer class="gh-order-card__actions">
         <div class="gh-order-card__action-btns">
             @if ($canExecute)
-                <a href="{{ $card['href'] }}" class="gh-board-btn" data-gh-task-action>
-                    <i class="bi {{ ($card['task_type'] ?? '') === 'delivery' ? 'bi-truck' : 'bi-box-seam' }}" aria-hidden="true"></i>
+                @php
+                    $taskType = (string) ($card['task_type'] ?? 'pickup');
+                    $isDeliveryTask = $taskType === 'delivery';
+                    $quickContextUrl = $isDeliveryTask
+                        ? route('gh.driver.delivery.quick', $card['id'])
+                        : route('gh.driver.pickup.quick', $card['id']);
+                    $quickConfirmUrl = $isDeliveryTask
+                        ? route('gh.orders.confirm-delivery', $card['id'])
+                        : route('gh.orders.confirm-pickup', $card['id']);
+                @endphp
+                {{-- GH-11: quick confirm modal; full workspace remains via View. --}}
+                <button
+                    type="button"
+                    class="gh-board-btn"
+                    data-gh-task-action
+                    data-gh-quick-action
+                    data-task-type="{{ $taskType }}"
+                    data-order-id="{{ $card['id'] }}"
+                    data-reference="{{ $card['reference'] }}"
+                    data-customer="{{ $card['customer_name'] }}"
+                    data-context-url="{{ $quickContextUrl }}"
+                    data-confirm-url="{{ $quickConfirmUrl }}"
+                    data-detail-url="{{ $card['href'] }}"
+                >
+                    <i class="bi {{ $isDeliveryTask ? 'bi-truck' : 'bi-box-seam' }}" aria-hidden="true"></i>
                     <span>{{ $taskLabel }}</span>
-                </a>
+                </button>
                 <a href="{{ $card['href'] }}" class="gh-board-btn gh-board-btn--ghost">
                     <i class="bi bi-eye" aria-hidden="true"></i>
                     <span>{{ __('gh.board.view') }}</span>

@@ -30,6 +30,12 @@ return [
         'shipping',
     ],
 
+    /** Default Mahra pages for Customer Care (GH-05; configurable on employee form). */
+    'defaults_customer_care' => [
+        'customers',
+        'sales',
+    ],
+
     /** Default pages for existing Accountants (preserve prior master/finance access). */
     'defaults_accountant' => [
         'items',

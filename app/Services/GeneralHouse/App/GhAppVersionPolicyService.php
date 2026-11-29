@@ -11,6 +11,7 @@ use App\Support\GeneralHouse\GhAppPublicationStatus;
 use App\Support\GeneralHouse\GhAppUpdateMode;
 use App\Support\GnrlAppAccess;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
@@ -240,7 +241,10 @@ final class GhAppVersionPolicyService
 
             $this->writeAudit($policy, $actor, 'policy.update', $before, $this->snapshot($policy), $reason);
 
-            return $policy->fresh(['updater']);
+            $fresh = $policy->fresh(['updater']);
+            $this->forgetSidebarReadinessCaches($fresh->channel);
+
+            return $fresh;
         });
     }
 
@@ -311,25 +315,54 @@ final class GhAppVersionPolicyService
                 'APK published; minimum_build unchanged unless clamped'
             );
 
-            return $policy->fresh(['updater']);
+            $fresh = $policy->fresh(['updater']);
+            $this->forgetSidebarReadinessCaches($fresh->channel);
+
+            return $fresh;
         });
     }
 
     public function iosDownloadUrlForTrustedChannel(): ?string
     {
-        $policy = $this->find(GhAppPlatform::IOS, $this->trustedChannel());
-        if (! $policy->isPublished()) {
-            return null;
-        }
-        $url = $this->resolvedUpdateUrl($policy);
+        $channel = $this->trustedChannel();
 
-        return ($url !== null && $this->isApprovedIosUrl($url)) ? $url : null;
+        // File cache refuses null values — wrap so "no iOS URL" still caches for TTL.
+        /** @var array{url: ?string} $payload */
+        $payload = Cache::remember(
+            $this->iosSidebarCacheKey($channel),
+            GhAndroidAppService::METADATA_CACHE_TTL_SECONDS,
+            function () use ($channel): array {
+                $policy = $this->find(GhAppPlatform::IOS, $channel);
+                if (! $policy->isPublished()) {
+                    return ['url' => null];
+                }
+                $resolved = $this->resolvedUpdateUrl($policy);
+                $url = ($resolved !== null && $this->isApprovedIosUrl($resolved)) ? $resolved : null;
+
+                return ['url' => $url];
+            }
+        );
+
+        return $payload['url'] ?? null;
     }
 
     public function androidDownloadAvailable(): bool
     {
         // Download endpoint remains gated by the verified APK artifact for this channel.
+        // Sidebar uses the short-lived metadata cache inside GhAndroidAppService.
         return $this->androidApp->isAvailable();
+    }
+
+    public function forgetSidebarReadinessCaches(?string $channel = null): void
+    {
+        $channel ??= $this->trustedChannel();
+        $this->androidApp->forgetMetadataCache($channel);
+        Cache::forget($this->iosSidebarCacheKey($channel));
+    }
+
+    private function iosSidebarCacheKey(string $channel): string
+    {
+        return 'gh.app.ios_sidebar_url.v1.'.$channel;
     }
 
     private function assertMandatoryAllowed(

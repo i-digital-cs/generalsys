@@ -3,14 +3,20 @@
 namespace App\Http\Controllers\GeneralHouse;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\GeneralHouse\ApplyGhDriverRouteSequenceRequest;
 use App\Http\Requests\GeneralHouse\StoreGhOrderRequest;
+use App\Http\Requests\GeneralHouse\UndoGhDriverRouteSequenceRequest;
 use App\Http\Requests\GeneralHouse\UpdateGhOrderRequest;
 use App\Models\GeneralHouse\GhCustomer;
 use App\Models\GeneralHouse\GhOrder;
 use App\Models\GeneralHouse\GhZone;
-use App\Services\GeneralHouse\Catalog\GhPricingResolver;
+use App\Models\User;
+use App\Services\GeneralHouse\Customers\GhCustomerAddressService;
+use App\Services\GeneralHouse\Customers\GhZoneService;
 use App\Services\GeneralHouse\Orders\GhDriverEligibilityService;
+use App\Services\GeneralHouse\Orders\GhDriverRouteSequenceService;
 use App\Services\GeneralHouse\Orders\GhDriverWorkspaceService;
+use App\Services\GeneralHouse\Orders\GhOpsGlobalSequenceService;
 use App\Services\GeneralHouse\Orders\GhOrderBoardService;
 use App\Services\GeneralHouse\Orders\GhOrderDeletionService;
 use App\Services\GeneralHouse\Orders\GhOrderManualTransitionService;
@@ -18,11 +24,13 @@ use App\Services\GeneralHouse\Orders\GhOrderService;
 use App\Services\GeneralHouse\Orders\GhOrderWarningService;
 use App\Services\GeneralHouse\Orders\GhPickupEligibilityService;
 use App\Services\GeneralHouse\Payments\GhOrderFinancialSummaryService;
+use App\Support\GeneralHouse\GhCatalogAccess;
 use App\Support\GeneralHouse\GhCatalogStatus;
 use App\Support\GeneralHouse\GhCustomerType;
 use App\Support\GeneralHouse\GhOrderAccess;
 use App\Support\GeneralHouse\GhOrderBoardTab;
 use App\Support\GeneralHouse\GhOrderStatus;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -32,7 +40,6 @@ class OrderController extends Controller
     public function __construct(
         private readonly GhOrderService $orders,
         private readonly GhDriverEligibilityService $drivers,
-        private readonly GhPricingResolver $pricing,
         private readonly GhPickupEligibilityService $eligibility,
         private readonly GhDriverWorkspaceService $workspace,
         private readonly GhOrderBoardService $board,
@@ -40,24 +47,52 @@ class OrderController extends Controller
         private readonly GhOrderManualTransitionService $manualTransitions,
         private readonly GhOrderDeletionService $deletions,
         private readonly GhOrderFinancialSummaryService $financialSummary,
+        private readonly GhZoneService $zoneService,
+        private readonly GhCustomerAddressService $customerAddresses,
+        private readonly GhDriverRouteSequenceService $sequences,
     ) {}
 
-    public function index(Request $request): View
+    public function index(Request $request): View|RedirectResponse
     {
         $this->authorize('viewAny', GhOrder::class);
 
+        $tab = GhOrderBoardTab::normalize((string) $request->query('tab', GhOrderBoardTab::DAILY_MOVEMENT));
+        abort_if(
+            GhOrderBoardTab::isAdminOnly($tab) && ! GhCatalogAccess::mayManage($request->user()),
+            403
+        );
+
+        $mode = strtolower(trim((string) $request->query('mode', '')));
+        // GH-09 V2: primary editor is Daily Movement mixed sequence; Pickup/Delivery redirect.
+        if ($mode === 'sequence' && in_array($tab, [GhOrderBoardTab::PICKUP, GhOrderBoardTab::DELIVERY], true)) {
+            return redirect()->route('gh.orders.index', array_filter([
+                'tab' => GhOrderBoardTab::DAILY_MOVEMENT,
+                'mode' => 'sequence',
+                'q' => $request->query('q'),
+                'zone_id' => $request->query('zone_id'),
+                'pickup_driver_id' => $request->query('pickup_driver_id'),
+                'delivery_driver_id' => $request->query('delivery_driver_id'),
+            ], fn ($v) => $v !== null && $v !== ''));
+        }
+        if ($mode === 'sequence' && $tab !== GhOrderBoardTab::DAILY_MOVEMENT) {
+            $mode = '';
+        }
+
         $filters = [
-            'tab' => GhOrderBoardTab::normalize((string) $request->query('tab', GhOrderBoardTab::ALL_ORDERS)),
+            'tab' => $tab,
+            'mode' => $mode,
             'q' => trim((string) $request->query('q', '')),
             'reference' => trim((string) $request->query('reference', '')),
             'customer' => trim((string) $request->query('customer', '')),
             'status' => trim((string) $request->query('status', '')),
             'zone_id' => $request->query('zone_id', ''),
             'pickup_driver_id' => $request->query('pickup_driver_id', ''),
+            'delivery_driver_id' => $request->query('delivery_driver_id', ''),
             'created_from' => trim((string) $request->query('created_from', '')),
             'created_to' => trim((string) $request->query('created_to', '')),
             'pickup_from' => trim((string) $request->query('pickup_from', '')),
             'pickup_to' => trim((string) $request->query('pickup_to', '')),
+            'sequence_driver_user_id' => $request->query('sequence_driver_user_id', ''),
             'page' => max(1, (int) $request->query('page', 1)),
         ];
 
@@ -69,43 +104,79 @@ class OrderController extends Controller
         ]);
     }
 
+    public function applySequence(ApplyGhDriverRouteSequenceRequest $request): JsonResponse
+    {
+        $data = $request->validated();
+
+        // GH-09 V2 global mixed apply (preferred).
+        if (isset($data['groups'][0]['tasks']) || array_key_exists('filter_driver_user_id', $data)) {
+            $result = app(GhOpsGlobalSequenceService::class)->apply(
+                $request->user(),
+                $data['groups'],
+                (int) $data['expected_revision'],
+                isset($data['filter_driver_user_id']) ? (int) $data['filter_driver_user_id'] : null,
+            );
+
+            return response()->json(['ok' => true] + $result);
+        }
+
+        // Legacy phase+driver payload → filtered merge into global.
+        $driver = User::query()->findOrFail((int) $data['driver_user_id']);
+        $result = $this->sequences->apply(
+            $request->user(),
+            $driver,
+            (string) $data['list_type'],
+            $data['groups'],
+            (int) $data['expected_revision'],
+        );
+
+        return response()->json(['ok' => true] + $result);
+    }
+
+    public function undoSequence(UndoGhDriverRouteSequenceRequest $request): JsonResponse
+    {
+        $data = $request->validated();
+        $result = app(GhOpsGlobalSequenceService::class)->undo(
+            $request->user(),
+            (int) $data['expected_revision'],
+        );
+
+        return response()->json(['ok' => true] + $result);
+    }
+
     public function create(Request $request): View
     {
         $this->authorize('create', GhOrder::class);
 
         $customerId = (int) $request->query('customer_id', 0);
         $customer = $customerId > 0
-            ? GhCustomer::query()->with('addresses.zone')->find($customerId)
+            ? GhCustomer::query()->with('addresses.zone.geoArea')->find($customerId)
             : null;
-
-        $offerings = collect();
-        if ($customer !== null && $customer->status === GhCatalogStatus::ACTIVE) {
-            $offerings = $this->pricing->availableOfferingsForCustomer($customer);
-        } else {
-            // New B2C path: show standard sellable catalog before customer exists.
-            $offerings = $this->pricing->availableOfferingsForCustomer(new GhCustomer([
-                'type' => GhCustomerType::B2C,
-                'status' => GhCatalogStatus::ACTIVE,
-            ]));
+        if ($customer !== null && $customer->status !== GhCatalogStatus::ACTIVE) {
+            $customer = null;
         }
+
+        $addressCards = $customer !== null
+            ? $this->customerAddresses->orderSelectionCards($customer)
+            : [];
+        $preferredAddressId = $customer !== null
+            ? $this->customerAddresses->preferredSelectableAddressId($addressCards)
+            : null;
 
         return view('gh.orders.form', [
             'order' => null,
             'customer' => $customer,
-            'customers' => GhCustomer::query()
-                ->where('status', GhCatalogStatus::ACTIVE)
-                ->orderBy('name_ar')
-                ->limit(200)
-                ->get(),
-            'zones' => GhZone::query()
-                ->where('status', GhCatalogStatus::ACTIVE)
-                ->orderBy('sort_order')
-                ->orderBy('name_ar')
-                ->get(),
+            'serviceableZones' => $this->zoneService->serviceableOptions(),
+            'zones' => $this->zoneService->activeOrdered(),
             'drivers' => $this->drivers->eligibleDrivers(),
-            'offerings' => $offerings,
             'fullEdit' => true,
             'customerTypes' => GhCustomerType::ALL,
+            'customerSearchUrl' => route('gh.customers.search'),
+            'addressCards' => $addressCards,
+            'preferredAddressId' => $preferredAddressId,
+            'addressStoreUrl' => $customer !== null
+                ? route('gh.customers.addresses.store', $customer)
+                : null,
         ]);
     }
 
@@ -141,7 +212,7 @@ class OrderController extends Controller
 
         $user = request()->user();
 
-        $audience = GhOrderAccess::mayManage($user)
+        $audience = GhOrderAccess::mayOperate($user)
             ? GhOrderWarningService::AUDIENCE_ADMIN
             : GhOrderWarningService::AUDIENCE_DRIVER;
 
@@ -149,12 +220,10 @@ class OrderController extends Controller
             'order' => $order,
             'drivers' => $this->drivers->eligibleDrivers(),
             'eligibility' => $this->eligibility,
-            'offerings' => collect(),
-            'productGroups' => [],
             'canConfirmPickup' => GhOrderAccess::mayConfirmPickup($user, $order),
             'canConfirmDelivery' => GhOrderAccess::mayConfirmDelivery($user, $order)
                 && $order->status === GhOrderStatus::DELIVERY,
-            'canManageLogistics' => GhOrderAccess::mayManage($user),
+            'canManageLogistics' => GhOrderAccess::mayAssignDrivers($user),
             'canDeleteOrder' => $this->deletions->isDeletable($user, $order),
             'displayTz' => $this->eligibility->displayTimezone($order->timezone),
             'warnings' => $this->orderWarnings->forOrder($order, $audience),
@@ -167,7 +236,7 @@ class OrderController extends Controller
                     ->all()
                 : [],
             'autoPromoteHeld' => (bool) $order->auto_promote_held,
-            'financial' => GhOrderAccess::mayManage($user) ? $this->financialSummary->forOrder($order) : null,
+            'financial' => GhOrderAccess::mayOperate($user) ? $this->financialSummary->forOrder($order) : null,
         ]);
     }
 
@@ -182,23 +251,24 @@ class OrderController extends Controller
     public function edit(GhOrder $order): View
     {
         $this->authorize('update', $order);
-        $order->load(['customer.addresses.zone', 'lines', 'address', 'pickupDriver', 'deliveryDriver']);
+        $order->load(['customer.addresses.zone.geoArea', 'lines', 'address', 'pickupDriver', 'deliveryDriver']);
 
-        $offerings = $this->pricing->availableOfferingsForCustomer($order->customer);
+        $addressCards = $this->customerAddresses->orderSelectionCards($order->customer);
+        $preferredAddressId = $this->customerAddresses->preferredSelectableAddressId($addressCards);
 
         return view('gh.orders.form', [
             'order' => $order,
             'customer' => $order->customer,
             'customers' => collect([$order->customer]),
-            'zones' => GhZone::query()
-                ->where('status', GhCatalogStatus::ACTIVE)
-                ->orderBy('sort_order')
-                ->orderBy('name_ar')
-                ->get(),
+            'serviceableZones' => $this->zoneService->serviceableOptions(),
+            'zones' => $this->zoneService->activeOrdered(),
             'drivers' => $this->drivers->eligibleDrivers(),
-            'offerings' => $offerings,
             'fullEdit' => $order->isEditableOperationally(),
             'customerTypes' => GhCustomerType::ALL,
+            'customerSearchUrl' => route('gh.customers.search'),
+            'addressCards' => $addressCards,
+            'preferredAddressId' => old('address_id', $order->address_id) ?: $preferredAddressId,
+            'addressStoreUrl' => route('gh.customers.addresses.store', $order->customer),
         ]);
     }
 

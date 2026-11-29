@@ -12,6 +12,8 @@ export default defineConfig({
                 'resources/js/pages/employee-form.js',
                 'resources/js/pages/valuation-form.js',
                 'resources/js/pages/clock-photos.js',
+                'resources/js/pages/gh-customer-selector.js',
+                'resources/js/pages/gh-order-addresses.js',
             ],
             refresh: true,
         }),

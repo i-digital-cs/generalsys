@@ -20,9 +20,8 @@
         <div class="mb-2">
             <span class="form-label d-block mb-0">{{ __('gh.orders.select_address') }}</span>
             <span class="hp-value">{{ $addr?->label }}</span>
-            <div class="small">{{ collect([$addr?->building, $addr?->street, $addr?->area])->filter()->implode(', ') }}</div>
-            @if ($addr?->directions)
-                <div class="small text-body-secondary mt-1">{{ $addr->directions }}</div>
+            @if ($addr)
+                <div class="small text-break">{{ $addr->fullAddressText() !== '' ? $addr->fullAddressText() : '—' }}</div>
             @endif
             @if ($addr?->zone)
                 <div class="small mt-1">{{ $addr->zone->localizedName() }}</div>

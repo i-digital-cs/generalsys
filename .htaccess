@@ -7,7 +7,13 @@
     # Keep cgi-bin untouched
     RewriteRule ^cgi-bin/ - [L]
 
-    # Route everything else through Laravel's public/ front controller
+    # Client-facing /public/... URLs are a mis-exposure when the document root
+    # is the Laravel project root. Redirect using THE_REQUEST so this never
+    # fires on the internal rewrite below. R=308 preserves method + body.
+    RewriteCond %{THE_REQUEST} \s/+public/([^\s?]*) [NC]
+    RewriteRule ^public/(.*)$ /$1 [R=308,L,QSA]
+
+    # Route everything else through Laravel's public/ front controller (internal)
     RewriteRule ^(.*)$ public/$1 [L]
 </IfModule>
 

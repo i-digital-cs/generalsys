@@ -1,7 +1,9 @@
 import * as bootstrap from 'bootstrap';
 import { initClockCtaColors } from './pages/clock-cta-color';
 import { initDriverSort } from './pages/gh-driver-sort';
+import { initRouteSequence } from './pages/gh-route-sequence';
 import { initGhOrderBoard } from './pages/gh-order-board';
+import { initGhDriverQuickActions } from './pages/gh-driver-quick-actions';
 import { initGhProductPickers } from './pages/gh-product-picker';
 import { initTableFilters } from './pages/table-filter';
 import { scrollChildIntoScrollerX } from './scroll-into-scroller';
@@ -11,8 +13,11 @@ import './pages/portal-clock';
 window.bootstrap = bootstrap;
 
 initTableFilters();
+// Route sequence first so V2 [data-gh-sequence-root] owns Sortable before legacy board-sort scans.
+initRouteSequence();
 initDriverSort();
 initGhOrderBoard();
+initGhDriverQuickActions();
 initGhProductPickers();
 initThemeToggle();
 initClockCtaColors();

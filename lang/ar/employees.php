@@ -115,6 +115,7 @@ return [
         'ASSISTANT' => 'مساعد إداري',
         'DRIVER' => 'سائق',
         'SALES' => 'مبيعات',
+        'CUSTOMER_CARE' => 'خدمة العملاء',
     ],
     'statuses' => [
         'ACTIVE' => 'نشط',

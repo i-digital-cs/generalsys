@@ -83,6 +83,7 @@
             </div>
             <div class="col-12" data-gross-pages
                  data-defaults-sales='@json(config('gross_pages.defaults_sales'))'
+                 data-defaults-customer-care='@json(config('gross_pages.defaults_customer_care'))'
                  data-defaults-accountant='@json(config('gross_pages.defaults_accountant'))'>
                 <div class="card border-0 bg-body-tertiary">
                     <div class="card-body py-3">
@@ -99,8 +100,8 @@
                                 : []);
                             if (! $editing && empty(old('valuation_modules'))) {
                                 $roleForMods = (string) $val('role', 'EMPLOYEE');
-                                $selectedModules = in_array($roleForMods, ['SALES', 'ACCOUNTANT'], true)
-                                    ? ['product']
+                                $selectedModules = in_array($roleForMods, ['SALES', 'ACCOUNTANT', 'CUSTOMER_CARE'], true)
+                                    ? ($roleForMods === 'CUSTOMER_CARE' ? [] : ['product'])
                                     : [];
                             }
                         @endphp
@@ -143,6 +144,7 @@
                                     $roleForDefaults = (string) $val('role', 'EMPLOYEE');
                                     $selectedGrossPages = match ($roleForDefaults) {
                                         'SALES' => config('gross_pages.defaults_sales', []),
+                                        'CUSTOMER_CARE' => config('gross_pages.defaults_customer_care', []),
                                         'ACCOUNTANT' => config('gross_pages.defaults_accountant', []),
                                         default => [],
                                     };

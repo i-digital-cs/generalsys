@@ -1,16 +1,35 @@
-# GH Order Board V2.4 — status → tab mapping
+# GH Order Board V2.4 / GH-04 — status → tab mapping
 
 UI-only filters. Persisted lifecycle remains `GhOrderStateService` /
 `GhOrderStatus` (`LATER → PICKUP → WORKING → DELIVERY → COMPLETED`).
 
+**Mandatory tab order (GH-04):** Later → Action → Daily Movement → Pickup →
+In Progress → Delivery → Completed.
+
 | Tab | Admin / Manager | Driver |
 |-----|-----------------|--------|
 | Later | `status = LATER` | Assigned pickup driver + `LATER` outside lead window |
-| Actions | Attention filter (overdue pickup, missing stage driver, failed attempts) — **not** a status | Failed follow-ups + overdue pickups assigned to me |
+| Action | Attention filter (overdue pickup, missing stage driver, failed attempts) — **admin-only** | **403** / not listed |
+| Daily Movement | Dubai-day operational timestamps (see below) | Same date filter scoped to my assignments |
 | Pickup | `status = PICKUP` | Actionable pickups (`PICKUP` + `LATER` inside lead window) |
-| Working | `status = WORKING` | `WORKING` where I am pickup **or** delivery driver (**read-only**) |
+| In Progress | `status = WORKING` | `WORKING` where I am pickup **or** delivery driver (**read-only**) |
 | Delivery | `status = DELIVERY` | Assigned delivery driver + `DELIVERY` |
-| Complete | `status = COMPLETED` | `COMPLETED` where I was pickup or delivery driver |
+| Completed | `status = COMPLETED` | `COMPLETED` where I was pickup or delivery driver |
+
+## Daily Movement inclusion (Asia/Dubai)
+
+An order appears once when **any** of these UTC-stored timestamps falls on the
+current Dubai calendar day:
+
+- `pickup_starts_at` (scheduled pickup)
+- `scheduled_delivery_at` (scheduled delivery)
+- `picked_up_at` (actual pickup activity)
+- `delivered_at` (actual delivery / completion activity)
+
+Not based on `created_at`. Future-only and yesterday-only orders are excluded.
+Overdue yesterday orders remain on Pickup / Delivery / Action (admin) — not hidden.
+
+Legacy `?tab=all` normalizes to `daily`.
 
 ## Area grouping
 
@@ -20,13 +39,38 @@ UI-only filters. Persisted lifecycle remains `GhOrderStateService` /
 - Within area: schedule datetime for the stage, then `order.id`.
 - Sequence `#n` is display-only within the active area + **current page** (not a DB column).
 
+## GH-10 Board Card Stack (Daily Movement UI)
+
+**Name:** GH-10 Board Card Stack — UI-only customer stacks on the order board.
+**Not** financial GH-10 (credit notes / refunds / payment corrections).
+
+- **Scope:** Administrative Daily Movement tab only (`tab=daily`), including
+  authorized Customer Care board access. **Driver workspace stays flat.** Other
+  tabs keep flat cards.
+- **Grouping:** Within each existing zone/area group, cluster by `customer_id`
+  (never name/phone) while preserving relative order. Same customer in two zones
+  → two stacks. Only orders on the current filtered/paginated page slice.
+- **Single-order customers:** normal flat cards (no stack chrome).
+- **Collapsed stack:** overlapping playing-card deck — front card fully visible
+  (details + actions); up to **3** behind layers clipped to ~25% peek (real
+  order reference + status); max **4** overlapping cards; `+N more` when count
+  &gt; 4; behind/overflow layers are non-interactive (`inert` / `pointer-events`).
+- **Expand / Collapse:** dedicated control (~250ms); expand shows all orders as
+  full vertical cards with existing actions/permissions; collapse restores the
+  deck without overlapping adjacent customer groups.
+- **Excluded:** Driver workspace, GH-09 sequencing (`mode=sequence`), SortableJS,
+  route revisions, Undo, driver list positions, sequence endpoints, permissions,
+  statuses, assignments, finance, invoices, attendance, and schema — untouched.
+- **i18n / a11y:** AR RTL + EN LTR labels; `role="group"`; `aria-expanded`;
+  `prefers-reduced-motion` disables stack transitions.
+
 ## Pagination
 
 - Admin: **25** orders/page (`GhOrderBoardService::ADMIN_PER_PAGE`).
 - Driver: **25** orders/page (`DRIVER_PER_PAGE`).
 - Tab counts remain full totals (not page-scoped).
 - Area grouping applies to the current page slice.
-- Driver route reorder (pickup/delivery) stays enabled only when the tab fits on a single page.
+- **GH-03:** Managers reorder a driver’s pickup/delivery list (filter by that driver; single-page only). Drivers see the persisted sequence and cannot reorder.
 
 ## Visual skin (V2.4.2)
 
@@ -57,29 +101,26 @@ same `gh.driver.pickup` / `gh.driver.delivery` workspaces. Confirm/fail still ru
 
 Working / Later / Complete remain read-only for drivers (no Maps / no execute CTA).
 
-## Driver drag-and-drop reorder (V2.4.1)
+## Operational drag-and-drop reorder (GH-03 / GH-09)
 
-**Root cause of V2 regression:** SortableJS was bound to a wrapper whose children were
-`section.gh-board-area`, while `[data-sort-item]` cards were nested inside each area list.
-`querySelectorAll(':scope > [data-sort-item]')` returned nothing — handles were visible but
-inert. Additionally `groupByArea()` re-sorted by schedule and wiped `gh_driver_list_positions`.
+**Authority:** Managers only (`GhOrderAccess::mayReorderDriverLists`). Customer Care is
+read-only for sequencing. Drivers have no Sortable handles and receive **403** on
+mutation endpoints.
 
-**Restored behaviour:**
-- Each `.gh-board-area-list` is a Sortable container (direct `[data-sort-item]` children).
-- Cross-area / cross-stage moves are blocked (`group.pull/put: false`).
-- Persist via existing `POST gh.driver.reorder-pickups|reorder-deliveries` with full board
-  DOM order under `[data-gh-board-sort-root]`.
-- Reorder UI enabled only when `last_page === 1` (entire actionable list on one page).
-  Multi-page reorder is **not** supported — handles are omitted to avoid misleading UX.
+**GH-09 sequencing mode:** `?tab=pickup|delivery&mode=sequence`
+
+- Shows **all drivers** with independent lanes (no single-driver filter required).
+- Complete actionable lists (not the paginated browse board).
+- Order drag within/across operational groups; group drag; auto-persist.
+- Operational `operational_group_key` overrides do **not** change `address_id` / `zone_id`.
+- SSOT: `GhDriverRouteSequenceService` (positions + group positions + revision + undo).
+- Legacy GH-03 endpoints still work via linear compat → same SSOT.
+- Driver workspace consumes the effective flattened route; no reorder UI.
 
 ## RTL / LTR (V2.4.2)
 
 Cards use CSS logical properties (`text-align: start`, `justify-content: start`,
 `margin-inline-*`, `padding-inline-*`). Metadata cells are `inline-flex` row with
 DOM order `[icon][value]` — in RTL the row starts at inline-start (right), so the
-icon visually precedes the value from the right. No per-icon `row-reverse` hacks.
+icon sits at the start edge of the cell. Prefer Bootstrap logical spacing utilities.
 `num-ltr` is limited to references / dates / times / sequence numbers.
-
-## Order type
-
-Display always **Normal** / **عادي** (`NORMAL`). Express label reserved in UI lang only — no pricing/ops logic.

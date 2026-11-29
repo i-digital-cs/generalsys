@@ -53,6 +53,8 @@ class ConfirmGhDeliveryRequest extends FormRequest
                 'decimal:0,2',
                 'max:999999999.99',
             ],
+            // Optional client handshake: reject silently-changed balances (GH-11 quick / full page).
+            'expected_remaining_due' => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:999999999.99'],
             'cash_outcome' => ['prohibited'],
         ];
     }

@@ -13,9 +13,10 @@
             @endphp
             <a href="{{ $url }}"
                class="gh-board-tab {{ $isActive ? 'is-active' : '' }}"
+               data-gh-tab-key="{{ $tab['key'] }}"
                @if ($isActive) aria-current="page" @endif>
                 <span class="gh-board-tab-label">{{ $tab['label'] }}</span>
-                <span class="gh-board-tab-count num-ltr">{{ $tab['count'] }}</span>
+                <span class="gh-board-tab-count num-ltr" data-gh-tab-count="{{ $tab['key'] }}">{{ $tab['count'] }}</span>
             </a>
         @endforeach
     </div>

@@ -3,6 +3,7 @@
 namespace App\Services\GeneralHouse\App;
 
 use App\Support\GeneralHouse\GhAppChannel;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
@@ -17,6 +18,9 @@ final class GhAndroidAppService
     public const CHANNEL_TEST = 'test';
 
     public const CHANNEL_LIVE = 'live';
+
+    /** Non-critical sidebar readiness cache (P5). Download path always recomputes. */
+    public const METADATA_CACHE_TTL_SECONDS = 45;
 
     /**
      * @return array{
@@ -35,7 +39,47 @@ final class GhAndroidAppService
      *     reason: ?string
      * }
      */
-    public function metadata(): array
+    public function metadata(bool $useCache = true): array
+    {
+        if (! $useCache) {
+            return $this->computeMetadata();
+        }
+
+        $channel = $this->configuredChannel();
+
+        /** @var array<string, mixed> $cached */
+        $cached = Cache::remember(
+            $this->metadataCacheKey($channel),
+            self::METADATA_CACHE_TTL_SECONDS,
+            fn (): array => $this->computeMetadata()
+        );
+
+        return $cached;
+    }
+
+    public function forgetMetadataCache(?string $channel = null): void
+    {
+        Cache::forget($this->metadataCacheKey($channel ?? $this->configuredChannel()));
+    }
+
+    /**
+     * @return array{
+     *     available: bool,
+     *     channel: string,
+     *     is_test: bool,
+     *     version_name: string,
+     *     package_id: string,
+     *     app_label: string,
+     *     download_filename: string,
+     *     sha256: string,
+     *     built_at: ?string,
+     *     size_bytes: int,
+     *     size_label: string,
+     *     absolute_path: ?string,
+     *     reason: ?string
+     * }
+     */
+    private function computeMetadata(): array
     {
         $channel = $this->configuredChannel();
         $base = [
@@ -137,7 +181,8 @@ final class GhAndroidAppService
      */
     public function downloadPayload(): array
     {
-        $meta = $this->metadata();
+        // Always re-hash / re-validate the artifact before streaming a download.
+        $meta = $this->metadata(useCache: false);
         if (! $meta['available'] || $meta['absolute_path'] === null) {
             throw new RuntimeException('Android APK is not available for download.');
         }
@@ -148,6 +193,11 @@ final class GhAndroidAppService
             'mime' => self::MIME_APK,
             'sha256' => $meta['sha256'],
         ];
+    }
+
+    private function metadataCacheKey(string $channel): string
+    {
+        return 'gh.android_app.metadata.v1.'.$channel;
     }
 
     public function configuredChannel(): string

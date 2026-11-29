@@ -346,6 +346,45 @@
         setInterval(tick, 1000);
     }
 
+    // Long-lived mobile tabs: keep CSRF aligned with the live session (no auto punch).
+    function applyClockCsrf(token) {
+        if (!token) return;
+        document.querySelectorAll('form[data-clock-form] input[name="_token"]').forEach(function (input) {
+            input.value = token;
+        });
+        const meta = document.querySelector('meta[name="csrf-token"]');
+        if (meta) meta.setAttribute('content', token);
+    }
+
+    function refreshClockCsrf() {
+        return fetch(@json(url('/csrf-token')), {
+            credentials: 'same-origin',
+            headers: {
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+        }).then(function (res) {
+            return res.ok ? res.json() : null;
+        }).then(function (data) {
+            if (data && typeof data.token === 'string') {
+                applyClockCsrf(data.token);
+            }
+        }).catch(function () { /* keep existing token */ });
+    }
+
+    window.addEventListener('pageshow', function (event) {
+        if (event.persisted) {
+            refreshClockCsrf();
+        }
+    });
+    document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') {
+            refreshClockCsrf();
+        }
+    });
+    refreshClockCsrf();
+
+
     const msgs = {
         unsupported: @json(__('clock.location.unsupported')),
         denied: @json(__('clock.location.denied')),
@@ -654,17 +693,44 @@
         syncLocationRequirement();
 
         form.addEventListener('submit', function (event) {
+            if (form.dataset.clockSubmitting === '1') {
+                event.preventDefault();
+                return;
+            }
+
             const box = form.querySelector('[data-clock-location]');
             const lat = form.querySelector('[data-clock-lat]');
             const lng = form.querySelector('[data-clock-lng]');
             const btn = form.querySelector('[data-clock-submit]');
             const required = form.getAttribute('data-location-required') === '1';
 
+            const markSubmitting = function () {
+                form.dataset.clockSubmitting = '1';
+                if (btn) {
+                    btn.disabled = true;
+                    if (!btn.dataset.originalLabel) {
+                        btn.dataset.originalLabel = btn.innerHTML;
+                    }
+                }
+            };
+
+            const clearSubmitting = function () {
+                form.dataset.clockSubmitting = '0';
+                if (btn) {
+                    btn.disabled = false;
+                    if (btn.dataset.originalLabel) {
+                        btn.innerHTML = btn.dataset.originalLabel;
+                    }
+                }
+            };
+
             if (!required || !lat || !lng || !box || box.classList.contains('d-none')) {
+                markSubmitting();
                 return;
             }
 
             if (lat.value !== '' && lng.value !== '') {
+                markSubmitting();
                 return;
             }
 
@@ -679,16 +745,10 @@
             }
 
             requestPosition(box, function () {
-                if (btn) {
-                    btn.disabled = false;
-                    if (btn.dataset.originalLabel) btn.innerHTML = btn.dataset.originalLabel;
-                }
+                markSubmitting();
                 form.submit();
             }, function () {
-                if (btn) {
-                    btn.disabled = false;
-                    if (btn.dataset.originalLabel) btn.innerHTML = btn.dataset.originalLabel;
-                }
+                clearSubmitting();
             });
         });
     });

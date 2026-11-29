@@ -62,6 +62,9 @@
                 <form method="post" action="{{ route('gh.orders.confirm-delivery', $order) }}" id="gh-driver-delivery-form">
                     @csrf
                     <input type="hidden" name="idempotency_key" value="{{ old('idempotency_key', (string) \Illuminate\Support\Str::uuid()) }}">
+                    @if ($needsMethod && $displayAmount !== null)
+                        <input type="hidden" name="expected_remaining_due" value="{{ old('expected_remaining_due', $displayAmount) }}">
+                    @endif
 
                     <div class="mb-3">
                         <label class="form-label" for="delivery_occurred_at">{{ __('gh.driver.delivery_time') }}</label>
@@ -88,6 +91,9 @@
                                 @endif
                             </div>
                             @error('payment_method')
+                                <div class="text-danger small mt-1">{{ $message }}</div>
+                            @enderror
+                            @error('expected_remaining_due')
                                 <div class="text-danger small mt-1">{{ $message }}</div>
                             @enderror
                         </fieldset>

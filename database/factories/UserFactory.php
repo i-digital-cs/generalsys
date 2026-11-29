@@ -108,6 +108,16 @@ class UserFactory extends Factory
         ]);
     }
 
+    public function customerCare(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'role' => User::ROLE_CUSTOMER_CARE,
+            'job_title_ar' => 'خدمة العملاء',
+            'job_title_en' => 'Customer Care',
+            'can_confirm_gross_loss' => false,
+        ]);
+    }
+
     public function inactive(): static
     {
         return $this->state(fn (array $attributes) => [

@@ -254,7 +254,7 @@ class OrdersTest extends TestCase
             'new_address' => [
                 'zone_id' => $zone->id,
                 'label' => 'Home',
-                'building' => 'B1',
+                'full_address' => 'Home full address line for new guest',
             ],
             'lines' => [['offering_id' => $offering->id, 'quantity' => 1]],
             'pickup_date' => '2026-10-30',
@@ -411,6 +411,112 @@ class OrdersTest extends TestCase
         $this->assertSame(GhOrderStatus::PICKUP, $svc->initialStatus(Carbon::parse('2026-10-25 18:00:00', $tz), $now));
         $this->assertSame(GhOrderStatus::LATER, $svc->initialStatus(Carbon::parse('2026-10-26 10:00:00', $tz), $now));
         $this->assertSame('Asia/Dubai', $svc->timezone());
+    }
+
+    public function test_order_create_form_omits_product_and_pricing_ui(): void
+    {
+        $manager = User::factory()->manager()->create();
+        GhProductOffering::factory()->create(['standard_price' => '12.00']);
+
+        $html = $this->actingAs($manager)
+            ->get(route('gh.orders.create'))
+            ->assertOk()
+            ->assertSee('data-gh-customer-selector', false)
+            ->assertSee('data-gh-order-addresses', false)
+            ->assertSee('name="scheduled_pickup_at"', false)
+            ->assertSee('name="scheduled_delivery_at"', false)
+            ->assertSee('name="pickup_driver_id"', false)
+            ->getContent();
+
+        $this->assertStringNotContainsString('name="lines[', $html);
+        $this->assertStringNotContainsString(__('gh.orders.offerings'), $html);
+        $this->assertStringNotContainsString(__('gh.orders.offerings_optional_hint'), $html);
+        $this->assertStringNotContainsString(__('gh.orders.unit_estimate'), $html);
+        $this->assertStringNotContainsString(__('gh.orders.estimate_banner'), $html);
+        $this->assertStringNotContainsString(__('gh.orders.quantity'), $html);
+    }
+
+    public function test_b2b_order_can_be_created_without_lines_when_contract_active(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-25 09:00:00', config('app.timezone')));
+        $manager = User::factory()->manager()->create();
+        $driver = User::factory()->driver()->create();
+        $zone = GhZone::factory()->create();
+        $customer = GhCustomer::factory()->b2b()->create();
+        $address = GhCustomerAddress::factory()->create([
+            'customer_id' => $customer->id,
+            'zone_id' => $zone->id,
+        ]);
+        $allowed = GhProductOffering::factory()->create(['standard_price' => '20.00']);
+        $contract = GhB2bContract::factory()->create([
+            'customer_id' => $customer->id,
+            'status' => GhContractStatus::ACTIVE,
+            'effective_from' => '2026-01-01',
+            'effective_to' => null,
+        ]);
+        GhB2bContractOffering::factory()->create([
+            'contract_id' => $contract->id,
+            'offering_id' => $allowed->id,
+            'contract_price' => '15.50',
+            'status' => GhCatalogStatus::ACTIVE,
+        ]);
+
+        $this->actingAs($manager)->post(route('gh.orders.store'), [
+            'customer_id' => $customer->id,
+            'address_id' => $address->id,
+            'pickup_date' => '2026-10-28',
+            'pickup_window_start' => '10:00',
+            'pickup_window_end' => '11:00',
+            'scheduled_delivery_at' => '2026-10-28 18:00',
+            'pickup_driver_id' => $driver->id,
+        ])->assertRedirect();
+
+        $order = GhOrder::query()->firstOrFail();
+        $this->assertSame(0, $order->lines()->count());
+        $this->assertSame('0.00', (string) $order->estimated_subtotal);
+        $this->assertSame((int) $contract->id, (int) $order->contract_id);
+
+        Carbon::setTestNow();
+    }
+
+    public function test_pre_pickup_edit_without_lines_preserves_existing_estimate_lines(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-25 09:00:00', config('app.timezone')));
+        $manager = User::factory()->manager()->create();
+        $driver = User::factory()->driver()->create();
+        [$customer, $address, $offering] = $this->b2cFixture();
+
+        $this->actingAs($manager)->post(route('gh.orders.store'), [
+            'customer_id' => $customer->id,
+            'address_id' => $address->id,
+            'lines' => [['offering_id' => $offering->id, 'quantity' => 3]],
+            'pickup_date' => '2026-10-28',
+            'pickup_window_start' => '10:00',
+            'pickup_window_end' => '11:00',
+            'scheduled_delivery_at' => '2026-10-28 16:00',
+            'pickup_driver_id' => $driver->id,
+            'notes' => 'keep lines',
+        ])->assertRedirect();
+
+        $order = GhOrder::query()->firstOrFail();
+        $this->assertSame(1, $order->lines()->count());
+        $this->assertSame('30.00', (string) $order->estimated_subtotal);
+
+        $this->actingAs($manager)->put(route('gh.orders.update', $order), [
+            'address_id' => $address->id,
+            'scheduled_pickup_at' => '2026-10-28 10:00',
+            'scheduled_delivery_at' => '2026-10-28 17:00',
+            'pickup_driver_id' => $driver->id,
+            'notes' => 'schedule only',
+        ])->assertRedirect(route('gh.orders.index'));
+
+        $order->refresh();
+        $this->assertSame('schedule only', $order->notes);
+        $this->assertSame(1, $order->lines()->count());
+        $this->assertSame(3, (int) $order->lines()->first()->quantity);
+        $this->assertSame('30.00', (string) $order->estimated_subtotal);
+
+        Carbon::setTestNow();
     }
 
     /**

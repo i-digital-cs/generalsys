@@ -15,12 +15,18 @@ final class GhOrderAccess
         return GhCatalogAccess::mayManage($user);
     }
 
+    /** Board / order ops (not driver-only workspace). */
+    public static function mayOperate(?User $user): bool
+    {
+        return GhCatalogAccess::mayOperate($user);
+    }
+
     public static function mayConfirmPickup(?User $user, GhOrder $order): bool
     {
         if ($user === null) {
             return false;
         }
-        if (self::mayManage($user)) {
+        if (self::mayOperate($user)) {
             return true;
         }
 
@@ -34,7 +40,7 @@ final class GhOrderAccess
         if ($user === null) {
             return false;
         }
-        if (self::mayManage($user)) {
+        if (self::mayOperate($user)) {
             return true;
         }
 
@@ -69,5 +75,19 @@ final class GhOrderAccess
     public static function mayUseDriverWorkspace(?User $user): bool
     {
         return $user !== null && $user->isDriver() && $user->isActive();
+    }
+
+    /**
+     * GH-03 / GH-05: list sequencing remains Manager-only (not Customer Care).
+     */
+    public static function mayReorderDriverLists(?User $user): bool
+    {
+        return self::mayManage($user);
+    }
+
+    /** Assign / reassign pickup or delivery drivers. */
+    public static function mayAssignDrivers(?User $user): bool
+    {
+        return self::mayOperate($user);
     }
 }

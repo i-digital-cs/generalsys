@@ -48,11 +48,18 @@ class LowStockAlertServiceTest extends TestCase
             'status' => GrossItem::STATUS_ACTIVE,
         ]);
 
+        $this->assertSame(2, $alerts->count(useCache: false));
         $this->assertSame(2, $alerts->count());
 
+        // Cached value must not drift until forget/TTL when stock changes.
+        $stock->adjustIn($low, 10, 'PIECE', $manager);
+        $this->assertSame(2, $alerts->count());
+        $alerts->forgetCountCache();
+        $this->assertSame(1, $alerts->count());
+
         $names = $alerts->items(10)->pluck('name')->all();
-        $this->assertContains('Low Active', $names);
         $this->assertContains('No Balance', $names);
+        $this->assertNotContains('Low Active', $names);
         $this->assertNotContains('Ok Active', $names);
         $this->assertNotContains('Inactive Low', $names);
     }

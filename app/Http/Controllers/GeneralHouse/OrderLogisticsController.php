@@ -27,6 +27,7 @@ use App\Services\GeneralHouse\Payments\GhDriverDeliveryPaymentService;
 use App\Support\GeneralHouse\GhAssignmentResponsibility;
 use App\Support\GeneralHouse\GhOrderAccess;
 use App\Support\GeneralHouse\GhOrderBoardTab;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -44,23 +45,46 @@ class OrderLogisticsController extends Controller
         private readonly GhOrderDeletionService $deletions,
     ) {}
 
-    public function confirmPickup(ConfirmGhPickupRequest $request, GhOrder $order): RedirectResponse
+    public function confirmPickup(ConfirmGhPickupRequest $request, GhOrder $order): RedirectResponse|JsonResponse
     {
-        $this->states->confirmPickup($order, $request->user(), $request->validated());
+        $fresh = $this->states->confirmPickup($order, $request->user(), $request->validated());
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => __('gh.flash.pickup_confirmed'),
+                'order_id' => (int) $fresh->id,
+                'reference' => (string) $fresh->reference,
+                'status' => (string) $fresh->status,
+                'task_type' => 'pickup',
+            ]);
+        }
 
         return $this->redirectAfterDriverAction($request, $order, 'pickup')
             ->with('success', __('gh.flash.pickup_confirmed'));
     }
 
-    public function confirmDelivery(ConfirmGhDeliveryRequest $request, GhOrder $order): RedirectResponse
+    public function confirmDelivery(ConfirmGhDeliveryRequest $request, GhOrder $order): RedirectResponse|JsonResponse
     {
         $data = $request->validated();
+        $fresh = null;
 
-        DB::transaction(function () use ($order, $request, &$data) {
+        DB::transaction(function () use ($order, $request, &$data, &$fresh) {
             $result = $this->driverPayments->handleBeforeDeliveryConfirm($order, $request->user(), $data);
             $data['notes'] = $result['notes'];
-            $this->states->confirmDelivery($order, $request->user(), $data);
+            $fresh = $this->states->confirmDelivery($order, $request->user(), $data);
         });
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => __('gh.flash.delivery_confirmed'),
+                'order_id' => (int) $fresh->id,
+                'reference' => (string) $fresh->reference,
+                'status' => (string) $fresh->status,
+                'task_type' => 'delivery',
+            ]);
+        }
 
         return $this->redirectAfterDriverAction($request, $order, 'delivery')
             ->with('success', __('gh.flash.delivery_confirmed'));

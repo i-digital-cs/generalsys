@@ -1,0 +1,625 @@
+diff --git a/app/Services/Attendance/AttendanceRequestDiagnostics.php b/app/Services/Attendance/AttendanceRequestDiagnostics.php
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/app/Services/Attendance/AttendanceRequestDiagnostics.php
+@@ -0,0 +1,36 @@
++<?php
++
++namespace App\Services\Attendance;
++
++use Illuminate\Http\Request;
++use Illuminate\Support\Facades\Log;
++
++/**
++ * Minimal structured logging for attendance HTTP failures (no secrets / GPS / files).
++ */
++class AttendanceRequestDiagnostics
++{
++    /**
++     * @param  array<string, scalar|null>  $extra
++     */
++    public function logFailure(Request $request, string $category, int $status, array $extra = []): void
++    {
++        Log::warning('attendance.request_failure', array_merge([
++            'ts' => now()->toIso8601String(),
++            'method' => $request->getMethod(),
++            'path' => '/'.ltrim($request->path(), '/'),
++            'status' => $status,
++            'user_id' => $request->user()?->id,
++            'category' => $category,
++            'correlation_id' => $request->headers->get('X-Request-Id')
++                ?? $request->headers->get('X-Correlation-Id'),
++        ], $extra));
++    }
++
++    public function isClockMutationPath(Request $request): bool
++    {
++        $path = trim($request->path(), '/');
++
++        return in_array($path, ['clock/in', 'clock/out', 'clock/field-photos'], true);
++    }
++}
+
+diff --git a/tests/Feature/Employee/ClockHttpRecoveryTest.php b/tests/Feature/Employee/ClockHttpRecoveryTest.php
+new file mode 100644
+--- /dev/null
++++ b/tests/Feature/Employee/ClockHttpRecoveryTest.php
+@@ -0,0 +1,211 @@
++<?php
++
++namespace Tests\Feature\Employee;
++
++use App\Models\Attendance;
++use App\Models\User;
++use App\Services\Auth\PostLoginRedirector;
++use Illuminate\Contracts\Debug\ExceptionHandler;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Illuminate\Http\Request;
++use Symfony\Component\HttpKernel\Exception\HttpException;
++use Tests\TestCase;
++
++/**
++ * Clock Out 405 hardening — GET recovery, CSRF resume, no attendance mutation.
++ */
++class ClockHttpRecoveryTest extends TestCase
++{
++    use RefreshDatabase;
++
++    private User $employee;
++
++    protected function setUp(): void
++    {
++        parent::setUp();
++
++        $this->employee = User::factory()->employee()->create([
++            'shift_type_default' => Attendance::SHIFT_FULL_TIME,
++            'work_start_time' => '10:00',
++            'work_end_time' => '18:00',
++        ]);
++
++        $this->freezeClockToMorningShift();
++    }
++
++    public function test_get_clock_out_redirects_without_mutating_attendance(): void
++    {
++        $this->actingAs($this->employee)
++            ->post(route('employee.clock.in'), $this->withClockGps(['shift_type' => Attendance::SHIFT_FULL_TIME]))
++            ->assertRedirect(route('employee.clock'));
++
++        $before = Attendance::where('user_id', $this->employee->id)->firstOrFail();
++        $this->assertNull($before->clock_out);
++
++        $this->actingAs($this->employee)
++            ->get('/clock/out')
++            ->assertRedirect(route('employee.clock'))
++            ->assertSessionHas('warning');
++
++        $after = $before->fresh();
++        $this->assertNull($after->clock_out);
++        $this->assertSame($before->clock_in?->toDateTimeString(), $after->clock_in?->toDateTimeString());
++        $this->assertSame(1, Attendance::where('user_id', $this->employee->id)->count());
++    }
++
++    public function test_get_clock_in_redirects_without_creating_attendance(): void
++    {
++        $this->assertSame(0, Attendance::where('user_id', $this->employee->id)->count());
++
++        $this->actingAs($this->employee)
++            ->get('/clock/in')
++            ->assertRedirect(route('employee.clock'))
++            ->assertSessionHas('warning', __('clock.use_button_not_url'));
++
++        $this->assertSame(0, Attendance::where('user_id', $this->employee->id)->count());
++    }
++
++    public function test_head_clock_out_does_not_mutate_attendance(): void
++    {
++        $this->actingAs($this->employee)
++            ->post(route('employee.clock.in'), $this->withClockGps(['shift_type' => Attendance::SHIFT_FULL_TIME]));
++
++        $open = Attendance::where('user_id', $this->employee->id)->firstOrFail();
++
++        $this->actingAs($this->employee)
++            ->call('HEAD', '/clock/out')
++            ->assertRedirect(route('employee.clock'));
++
++        $this->assertNull($open->fresh()->clock_out);
++    }
++
++    public function test_guest_get_clock_out_follows_login_redirect(): void
++    {
++        $this->get('/clock/out')
++            ->assertRedirect(route('login'));
++    }
++
++    public function test_post_clock_out_named_route_unchanged(): void
++    {
++        $this->actingAs($this->employee)
++            ->post(route('employee.clock.in'), $this->withClockGps(['shift_type' => Attendance::SHIFT_FULL_TIME]));
++
++        Attendance::where('user_id', $this->employee->id)->firstOrFail()
++            ->update(['daily_report' => 'Done.']);
++
++        $this->actingAs($this->employee)
++            ->post(route('employee.clock.out'), $this->withClockGps())
++            ->assertRedirect(route('employee.clock'))
++            ->assertSessionHas('success');
++
++        $this->assertNotNull(Attendance::where('user_id', $this->employee->id)->value('clock_out'));
++    }
++
++    public function test_duplicate_clock_out_does_not_change_closed_row(): void
++    {
++        $this->actingAs($this->employee)
++            ->post(route('employee.clock.in'), $this->withClockGps(['shift_type' => Attendance::SHIFT_FULL_TIME]));
++
++        Attendance::where('user_id', $this->employee->id)->firstOrFail()
++            ->update(['daily_report' => 'Done.']);
++
++        $this->actingAs($this->employee)
++            ->post(route('employee.clock.out'), $this->withClockGps())
++            ->assertRedirect(route('employee.clock'));
++
++        $closed = Attendance::where('user_id', $this->employee->id)->firstOrFail();
++        $outAt = $closed->clock_out?->toDateTimeString();
++
++        $this->actingAs($this->employee)
++            ->from(route('employee.clock'))
++            ->post(route('employee.clock.out'), $this->withClockGps())
++            ->assertSessionHasErrors();
++
++        $this->assertSame($outAt, $closed->fresh()->clock_out?->toDateTimeString());
++        $this->assertSame(1, Attendance::where('user_id', $this->employee->id)->count());
++    }
++
++    public function test_unauthorized_role_blocked_from_clock_out_get(): void
++    {
++        $customerCare = User::factory()->create([
++            'role' => User::ROLE_CUSTOMER_CARE,
++        ]);
++
++        $this->actingAs($customerCare)
++            ->get('/clock/out')
++            ->assertForbidden();
++    }
++
++    public function test_post_login_honors_safe_clock_intended_only(): void
++    {
++        $redirector = app(PostLoginRedirector::class);
++
++        $this->assertTrue($redirector->isSafeClockResumeUrl(route('employee.clock')));
++        $this->assertFalse($redirector->isSafeClockResumeUrl(route('employee.clock.out')));
++        $this->assertFalse($redirector->isSafeClockResumeUrl(url('/clock/out')));
++        $this->assertFalse($redirector->isSafeClockResumeUrl(url('/admin/dashboard')));
++
++        $this->assertSame(
++            route('employee.clock'),
++            $redirector->urlFor($this->employee, route('employee.clock')),
++        );
++        $this->assertSame(
++            route('portal.home'),
++            $redirector->urlFor($this->employee, url('/clock/out')),
++        );
++    }
++
++    public function test_clock_csrf_mismatch_sets_safe_intended_and_message(): void
++    {
++        $this->actingAs($this->employee);
++
++        $request = Request::create('/clock/out', 'POST');
++        $session = $this->app['session']->driver();
++        $session->start();
++        $request->setLaravelSession($session);
++        $this->app->instance('request', $request);
++
++        $handler = $this->app->make(ExceptionHandler::class);
++        $response = $handler->render($request, new HttpException(419, 'CSRF token mismatch.'));
++
++        $this->assertTrue($response->isRedirect(route('login')));
++        $this->assertSame(route('employee.clock'), $session->get('url.intended'));
++        $this->assertSame(__('clock.session_expired'), $session->get('error'));
++    }
++
++    public function test_arabic_and_english_recovery_messages_exist(): void
++    {
++        $this->assertNotSame('', __('clock.use_button_not_url', [], 'en'));
++        $this->assertNotSame('', __('clock.use_button_not_url', [], 'ar'));
++        $this->assertNotSame('', __('clock.session_expired', [], 'en'));
++        $this->assertNotSame('', __('clock.session_expired', [], 'ar'));
++        $this->assertNotSame(
++            __('clock.use_button_not_url', [], 'en'),
++            __('clock.use_button_not_url', [], 'ar'),
++        );
++    }
++
++    public function test_login_resumes_safe_clock_intended_without_auto_punch(): void
++    {
++        $this->assertSame(0, Attendance::where('user_id', $this->employee->id)->count());
++
++        $response = $this->withSession(['url.intended' => route('employee.clock')])
++            ->post(route('login.store'), [
++                'email' => $this->employee->email,
++                'password' => 'password',
++            ]);
++
++        $response->assertRedirect(route('employee.clock'));
++        $this->assertSame(0, Attendance::where('user_id', $this->employee->id)->count());
++    }
++
++    public function test_login_ignores_unsafe_clock_out_intended(): void
++    {
++        $this->withSession(['url.intended' => url('/clock/out')])
++            ->post(route('login.store'), [
++                'email' => $this->employee->email,
++                'password' => 'password',
++            ])
++            ->assertRedirect(route('portal.home'));
++    }
++}
+
+diff --git a/.htaccess b/.htaccess
+index 8238669..2c1869b 100644
+--- a/.htaccess
++++ b/.htaccess
+@@ -7,7 +7,13 @@
+     # Keep cgi-bin untouched
+     RewriteRule ^cgi-bin/ - [L]
+ 
+-    # Route everything else through Laravel's public/ front controller
++    # Client-facing /public/... URLs are a mis-exposure when the document root
++    # is the Laravel project root. Redirect using THE_REQUEST so this never
++    # fires on the internal rewrite below. R=308 preserves method + body.
++    RewriteCond %{THE_REQUEST} \s/+public/([^\s?]*) [NC]
++    RewriteRule ^public/(.*)$ /$1 [R=308,L,QSA]
++
++    # Route everything else through Laravel's public/ front controller (internal)
+     RewriteRule ^(.*)$ public/$1 [L]
+ </IfModule>
+ 
+diff --git a/app/Http/Controllers/Auth/AuthenticatedSessionController.php b/app/Http/Controllers/Auth/AuthenticatedSessionController.php
+index 3182601..ee1354f 100644
+--- a/app/Http/Controllers/Auth/AuthenticatedSessionController.php
++++ b/app/Http/Controllers/Auth/AuthenticatedSessionController.php
+@@ -43,7 +43,11 @@ public function store(LoginRequest $request): RedirectResponse
+         // Apply the user's stored language preference (T-1.2).
+         $request->session()->put('locale', $user->language_preference);
+ 
+-        return redirect()->to($this->redirector->urlFor($user));
++        // Attendance-only: consume intended when it is the safe GET /clock page.
++        $intended = $request->session()->pull('url.intended');
++        $intended = is_string($intended) ? $intended : null;
++
++        return redirect()->to($this->redirector->urlFor($user, $intended));
+     }
+ 
+     public function destroy(Request $request): RedirectResponse
+diff --git a/app/Http/Controllers/Employee/ClockController.php b/app/Http/Controllers/Employee/ClockController.php
+index 6a84fef..11ca3ef 100644
+--- a/app/Http/Controllers/Employee/ClockController.php
++++ b/app/Http/Controllers/Employee/ClockController.php
+@@ -12,6 +12,7 @@
+ use App\Models\User;
+ use App\Services\Attendance\AttendanceCalculationEngine;
+ use App\Services\Attendance\AttendancePhotoService;
++use App\Services\Attendance\AttendanceRequestDiagnostics;
+ use App\Services\Attendance\AttendanceService;
+ use App\Services\Attendance\ClockPageService;
+ use App\Services\Attendance\DailyReportService;
+@@ -31,6 +32,7 @@ public function __construct(
+         private readonly ClockPageService $clockPage,
+         private readonly DailyReportService $reports,
+         private readonly AttendancePhotoService $photos,
++        private readonly AttendanceRequestDiagnostics $diagnostics,
+     ) {}
+ 
+     public function show(Request $request): View
+@@ -38,6 +40,18 @@ public function show(Request $request): View
+         return view('employee.clock', $this->clockPage->viewData($request->user()));
+     }
+ 
++    /**
++     * GET/HEAD on punch endpoints must never mutate attendance — send user to the form.
++     */
++    public function recoverMistakenGet(Request $request): RedirectResponse
++    {
++        $this->diagnostics->logFailure($request, 'mistaken_get_navigation', 302);
++
++        return redirect()
++            ->route('employee.clock')
++            ->with('warning', __('clock.use_button_not_url'));
++    }
++
+     public function storeFieldPhotos(StoreFieldPhotoRequest $request): RedirectResponse
+     {
+         try {
+@@ -87,6 +101,8 @@ public function clockIn(ClockInRequest $request): RedirectResponse
+                 $location,
+             );
+         } catch (AttendanceException $e) {
++            $this->diagnostics->logFailure($request, 'clock_in_rejected', 422);
++
+             throw ValidationException::withMessages(['shift_type' => __($e->getMessage())]);
+         }
+ 
+@@ -138,6 +154,8 @@ public function clockOut(ClockOutRequest $request): RedirectResponse
+                 $location,
+             );
+         } catch (AttendanceException $e) {
++            $this->diagnostics->logFailure($request, 'clock_out_rejected', 422);
++
+             throw ValidationException::withMessages(['clock_out' => __($e->getMessage())]);
+         }
+ 
+diff --git a/app/Services/Auth/PostLoginRedirector.php b/app/Services/Auth/PostLoginRedirector.php
+index b02a7ea..c706da8 100644
+--- a/app/Services/Auth/PostLoginRedirector.php
++++ b/app/Services/Auth/PostLoginRedirector.php
+@@ -7,6 +7,9 @@
+ /**
+  * After login: company portal home (T-9.1).
+  * HR tab / impersonation: existing role dashboard (MASTER_CONTEXT §3).
++ *
++ * Attendance-only resume: honor url.intended solely when it is the safe GET
++ * clock page (/clock). Never resume POST punch endpoints.
+  */
+ class PostLoginRedirector
+ {
+@@ -19,11 +22,30 @@ public function routeNameFor(User $user): string
+         return 'portal.home';
+     }
+ 
+-    public function urlFor(User $user): string
++    public function urlFor(User $user, ?string $intended = null): string
+     {
++        if ($user->isActive() && $this->isSafeClockResumeUrl($intended)) {
++            return route('employee.clock');
++        }
++
+         return route($this->routeNameFor($user));
+     }
+ 
++    public function isSafeClockResumeUrl(?string $url): bool
++    {
++        if ($url === null || $url === '') {
++            return false;
++        }
++
++        $path = parse_url($url, PHP_URL_PATH);
++        if (! is_string($path)) {
++            return false;
++        }
++
++        // Exact /clock only — never /clock/out, /clock/in, or unrelated paths.
++        return trim($path, '/') === 'clock';
++    }
++
+     public function hrRouteNameFor(User $user): string
+     {
+         return match ($user->role) {
+diff --git a/bootstrap/app.php b/bootstrap/app.php
+index 51c741d..e8d8273 100644
+--- a/bootstrap/app.php
++++ b/bootstrap/app.php
+@@ -4,11 +4,12 @@
+ use App\Http\Middleware\EnsureUserIsActive;
+ use App\Http\Middleware\ResolveAppModule;
+ use App\Http\Middleware\SetLocale;
++use App\Services\Attendance\AttendanceRequestDiagnostics;
+ use Illuminate\Foundation\Application;
+ use Illuminate\Foundation\Configuration\Exceptions;
+ use Illuminate\Foundation\Configuration\Middleware;
+ use Illuminate\Http\Request;
+-use Illuminate\Session\TokenMismatchException;
++use Symfony\Component\HttpKernel\Exception\HttpException;
+ 
+ return Application::configure(basePath: dirname(__DIR__))
+     ->withRouting(
+@@ -32,11 +33,23 @@
+         $middleware->redirectUsersTo('/home');
+     })
+     ->withExceptions(function (Exceptions $exceptions) {
+-        $exceptions->renderable(function (TokenMismatchException $e, Request $request) {
+-            if ($request->expectsJson()) {
++        // TokenMismatchException is prepared into HttpException(419) before renderables.
++        $exceptions->renderable(function (HttpException $e, Request $request) {
++            if ($e->getStatusCode() !== 419 || $request->expectsJson()) {
+                 return null;
+             }
+ 
++            $diagnostics = app(AttendanceRequestDiagnostics::class);
++            if ($diagnostics->isClockMutationPath($request)) {
++                $diagnostics->logFailure($request, 'csrf_mismatch', 419);
++                // Safe GET resume only — never re-POST clock/in or clock/out.
++                $request->session()->put('url.intended', route('employee.clock'));
++
++                return redirect()
++                    ->route('login')
++                    ->with('error', __('clock.session_expired'));
++            }
++
+             return redirect()
+                 ->route('login')
+                 ->with('error', __('auth.session_expired'));
+diff --git a/lang/ar/clock.php b/lang/ar/clock.php
+index 7a8f4df..3bc8f2f 100644
+--- a/lang/ar/clock.php
++++ b/lang/ar/clock.php
+@@ -7,6 +7,8 @@
+     'shift_type' => 'نوع الدوام',
+     'clock_in' => 'تسجيل حضور',
+     'clock_out' => 'تسجيل انصراف',
++    'use_button_not_url' => 'استخدم زر تسجيل الحضور / الانصراف في هذه الصفحة. فتح رابط التسجيل مباشرة لا يسجّل الحضور.',
++    'session_expired' => 'انتهت جلستك أثناء فتح صفحة الحضور. سجّل الدخول مرة أخرى، ثم استخدم زر الحضور / الانصراف. لم يتم تغيير تسجيلاتك السابقة.',
+     'clocked_at' => 'وقت الحضور',
+     'expected_start' => 'موعد الحضور المطلوب',
+     'expected_end' => 'موعد الانصراف المطلوب',
+diff --git a/lang/en/clock.php b/lang/en/clock.php
+index cf83f9c..e01aae7 100644
+--- a/lang/en/clock.php
++++ b/lang/en/clock.php
+@@ -7,6 +7,8 @@
+     'shift_type' => 'Work type',
+     'clock_in' => 'Clock In',
+     'clock_out' => 'Clock Out',
++    'use_button_not_url' => 'Use the Clock In / Clock Out button on this page. Opening the punch link directly does not record attendance.',
++    'session_expired' => 'Your session expired while the attendance page was open. Sign in again, then use the Clock In / Clock Out button. Your previous punches were not changed.',
+     'clocked_at' => 'Clocked in at',
+     'expected_start' => 'Scheduled start',
+     'expected_end' => 'Scheduled end',
+diff --git a/public/.htaccess b/public/.htaccess
+index b574a59..2d640c0 100644
+--- a/public/.htaccess
++++ b/public/.htaccess
+@@ -13,10 +13,17 @@
+     RewriteCond %{HTTP:x-xsrf-token} .
+     RewriteRule .* - [E=HTTP_X_XSRF_TOKEN:%{HTTP:X-XSRF-Token}]
+ 
+-    # Redirect Trailing Slashes If Not A Folder...
++    # Client typed /public/... (document root = project root). THE_REQUEST
++    # distinguishes this from the parent internal rewrite into this directory.
++    RewriteCond %{THE_REQUEST} \s/+public/([^\s?]*) [NC]
++    RewriteRule ^(.*)$ /%1 [R=308,L,QSA]
++
++    # Strip trailing slashes with a method-preserving redirect to the
++    # site-root path (never %{REQUEST_URI}, which can be /public/... when the
++    # project-root .htaccess internally rewrites into this directory).
++    # R=308 keeps POST/PUT/PATCH bodies; QSA keeps query strings.
+     RewriteCond %{REQUEST_FILENAME} !-d
+-    RewriteCond %{REQUEST_URI} (.+)/$
+-    RewriteRule ^ %1 [L,R=301]
++    RewriteRule ^(.+)/$ /$1 [R=308,L,QSA]
+ 
+     # Send Requests To Front Controller...
+     RewriteCond %{REQUEST_FILENAME} !-d
+diff --git a/resources/views/employee/clock.blade.php b/resources/views/employee/clock.blade.php
+index ffdd25d..4133549 100644
+--- a/resources/views/employee/clock.blade.php
++++ b/resources/views/employee/clock.blade.php
+@@ -346,6 +346,45 @@ function tick() {
+         setInterval(tick, 1000);
+     }
+ 
++    // Long-lived mobile tabs: keep CSRF aligned with the live session (no auto punch).
++    function applyClockCsrf(token) {
++        if (!token) return;
++        document.querySelectorAll('form[data-clock-form] input[name="_token"]').forEach(function (input) {
++            input.value = token;
++        });
++        const meta = document.querySelector('meta[name="csrf-token"]');
++        if (meta) meta.setAttribute('content', token);
++    }
++
++    function refreshClockCsrf() {
++        return fetch(@json(url('/csrf-token')), {
++            credentials: 'same-origin',
++            headers: {
++                Accept: 'application/json',
++                'X-Requested-With': 'XMLHttpRequest',
++            },
++        }).then(function (res) {
++            return res.ok ? res.json() : null;
++        }).then(function (data) {
++            if (data && typeof data.token === 'string') {
++                applyClockCsrf(data.token);
++            }
++        }).catch(function () { /* keep existing token */ });
++    }
++
++    window.addEventListener('pageshow', function (event) {
++        if (event.persisted) {
++            refreshClockCsrf();
++        }
++    });
++    document.addEventListener('visibilitychange', function () {
++        if (document.visibilityState === 'visible') {
++            refreshClockCsrf();
++        }
++    });
++    refreshClockCsrf();
++
++
+     const msgs = {
+         unsupported: @json(__('clock.location.unsupported')),
+         denied: @json(__('clock.location.denied')),
+@@ -654,17 +693,44 @@ function checkPermission(box) {
+         syncLocationRequirement();
+ 
+         form.addEventListener('submit', function (event) {
++            if (form.dataset.clockSubmitting === '1') {
++                event.preventDefault();
++                return;
++            }
++
+             const box = form.querySelector('[data-clock-location]');
+             const lat = form.querySelector('[data-clock-lat]');
+             const lng = form.querySelector('[data-clock-lng]');
+             const btn = form.querySelector('[data-clock-submit]');
+             const required = form.getAttribute('data-location-required') === '1';
+ 
++            const markSubmitting = function () {
++                form.dataset.clockSubmitting = '1';
++                if (btn) {
++                    btn.disabled = true;
++                    if (!btn.dataset.originalLabel) {
++                        btn.dataset.originalLabel = btn.innerHTML;
++                    }
++                }
++            };
++
++            const clearSubmitting = function () {
++                form.dataset.clockSubmitting = '0';
++                if (btn) {
++                    btn.disabled = false;
++                    if (btn.dataset.originalLabel) {
++                        btn.innerHTML = btn.dataset.originalLabel;
++                    }
++                }
++            };
++
+             if (!required || !lat || !lng || !box || box.classList.contains('d-none')) {
++                markSubmitting();
+                 return;
+             }
+ 
+             if (lat.value !== '' && lng.value !== '') {
++                markSubmitting();
+                 return;
+             }
+ 
+@@ -679,16 +745,10 @@ function checkPermission(box) {
+             }
+ 
+             requestPosition(box, function () {
+-                if (btn) {
+-                    btn.disabled = false;
+-                    if (btn.dataset.originalLabel) btn.innerHTML = btn.dataset.originalLabel;
+-                }
++                markSubmitting();
+                 form.submit();
+             }, function () {
+-                if (btn) {
+-                    btn.disabled = false;
+-                    if (btn.dataset.originalLabel) btn.innerHTML = btn.dataset.originalLabel;
+-                }
++                clearSubmitting();
+             });
+         });
+     });
+
+diff --git a/routes/web.php b/routes/web.php
+--- a/routes/web.php
++++ b/routes/web.php
+@@ -613,7 +613,12 @@
+ // Clock — all staff roles including DRIVER + SALES (T-7.8)
+ Route::middleware(['auth', 'role:EMPLOYEE,TEAM_LEADER,MANAGER,ACCOUNTANT,ASSISTANT,DRIVER,SALES'])->group(function () {
+     Route::get('/clock', [ClockController::class, 'show'])->name('employee.clock');
++    // GET/HEAD recovery: mistaken navigation must never punch (405 → safe redirect).
++    Route::match(['GET', 'HEAD'], '/clock/in', [ClockController::class, 'recoverMistakenGet'])
++        ->name('employee.clock.in.recover');
++    Route::match(['GET', 'HEAD'], '/clock/out', [ClockController::class, 'recoverMistakenGet'])
++        ->name('employee.clock.out.recover');
+     Route::post('/clock/in', [ClockController::class, 'clockIn'])->name('employee.clock.in');
+     Route::post('/clock/out', [ClockController::class, 'clockOut'])->name('employee.clock.out');
+     Route::post('/clock/field-photos', [ClockController::class, 'storeFieldPhotos'])
+         ->name('employee.clock.field-photos');

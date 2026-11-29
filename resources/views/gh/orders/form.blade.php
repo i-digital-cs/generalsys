@@ -4,11 +4,6 @@
     $isEdit = $order !== null;
     $title = $isEdit ? __('gh.orders.edit') : __('gh.orders.create');
     $tz = config('general_house.timezone', 'Asia/Dubai');
-    $selectedLines = old('lines', $isEdit ? $order->lines->map(fn ($l) => [
-        'offering_id' => $l->offering_id,
-        'quantity' => $l->quantity,
-    ])->all() : []);
-    $qtyByOffering = collect($selectedLines)->keyBy('offering_id');
 @endphp
 
 @section('title', $title)
@@ -17,12 +12,9 @@
     <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
         <div>
             <h1 class="h4 mb-1">{{ $title }}</h1>
-            <p class="text-body-secondary small mb-0">{{ __('gh.orders.subtitle') }}</p>
         </div>
         <a href="{{ $isEdit ? route('gh.orders.show', $order) : route('gh.orders.index') }}" class="btn btn-outline-secondary btn-sm">{{ __('gh.orders.back') }}</a>
     </div>
-
-    <div class="alert alert-info py-2 small" role="status">{{ __('gh.orders.estimate_banner') }}</div>
 
     @if ($isEdit && ! $fullEdit)
         <div class="alert alert-warning py-2 small">{{ __('gh.orders.restricted_edit') }}</div>
@@ -32,24 +24,61 @@
     @endif
 
     @if (! $isEdit)
+        @php
+            $customerSelectorI18n = [
+                'placeholder' => __('gh.orders.customer_selector_placeholder'),
+                'loading' => __('gh.orders.customer_selector_loading'),
+                'empty' => __('gh.orders.customer_selector_empty'),
+                'addresses' => __('gh.orders.customer_selector_addresses'),
+                'no_phone' => __('gh.orders.customer_selector_no_phone'),
+                'type_b2c' => __('gh.customer_type.B2C'),
+                'type_b2b' => __('gh.customer_type.B2B'),
+            ];
+        @endphp
         <div class="card border-0 shadow-sm mb-3">
             <div class="card-body">
-                <form method="get" action="{{ route('gh.orders.create') }}" class="row g-2 align-items-end">
-                    <div class="col-md-8">
-                        <label class="form-label" for="customer_id_load">{{ __('gh.orders.existing_customer') }}</label>
-                        <select id="customer_id_load" name="customer_id" class="form-select">
-                            <option value="">{{ __('gh.orders.select_customer') }}</option>
-                            @foreach ($customers as $c)
-                                <option value="{{ $c->id }}" @selected(($customer?->id) === $c->id)>
-                                    {{ $c->localizedName() }} ({{ __('gh.customer_type.'.$c->type) }})
-                                </option>
-                            @endforeach
-                        </select>
+                <div class="row g-2"
+                     data-gh-customer-selector
+                     data-search-url="{{ $customerSearchUrl }}"
+                     data-create-url="{{ route('gh.orders.create') }}"
+                     data-autoload="1"
+                     data-i18n='@json($customerSelectorI18n)'>
+                    <div class="col-12 col-md-8 position-relative">
+                        <label class="form-label" for="gh_customer_selector_q">{{ __('gh.orders.existing_customer') }}</label>
+                        <input type="search"
+                               id="gh_customer_selector_q"
+                               class="form-control"
+                               autocomplete="off"
+                               placeholder="{{ __('gh.orders.customer_selector_placeholder') }}"
+                               value="{{ $customer ? $customer->localizedName().($customer->phone ? ' · '.$customer->phone : '') : '' }}"
+                               aria-autocomplete="list"
+                               aria-controls="gh_customer_selector_results"
+                               aria-expanded="false">
+                        <div class="gh-customer-selector-panel position-absolute start-0 end-0 mt-1 shadow-sm border rounded bg-body d-none"
+                             style="z-index: 20;"
+                             data-gh-customer-selector-panel>
+                            <div class="btn-group btn-group-sm p-2 w-100"
+                                 role="group"
+                                 aria-label="{{ __('gh.orders.customer_selector_filters_aria') }}"
+                                 data-gh-customer-type-filters>
+                                <button type="button" class="btn btn-outline-secondary active" data-gh-customer-type="all" aria-pressed="true">
+                                    {{ __('gh.orders.customer_selector_filter_all') }}
+                                </button>
+                                <button type="button" class="btn btn-outline-secondary" data-gh-customer-type="B2C" aria-pressed="false">
+                                    {{ __('gh.orders.customer_selector_filter_individuals') }}
+                                </button>
+                                <button type="button" class="btn btn-outline-secondary" data-gh-customer-type="B2B" aria-pressed="false">
+                                    {{ __('gh.orders.customer_selector_filter_companies') }}
+                                </button>
+                            </div>
+                            <div id="gh_customer_selector_results"
+                                 class="list-group list-group-flush border-top"
+                                 style="max-height: 16rem; overflow-y: auto;"
+                                 role="listbox"></div>
+                        </div>
+                        <div class="form-text d-none" data-gh-customer-selector-status></div>
                     </div>
-                    <div class="col-auto">
-                        <button type="submit" class="btn btn-outline-primary">{{ __('gh.orders.load_customer') }}</button>
-                    </div>
-                </form>
+                </div>
             </div>
         </div>
     @endif
@@ -92,114 +121,134 @@
                 @endif
 
                 @if ($fullEdit)
-                    <div class="col-12"><h2 class="h6 card-title">{{ __('gh.orders.select_address') }}</h2></div>
-                    @if ($customer && $customer->addresses->isNotEmpty())
-                        <div class="col-md-6">
-                            <label class="form-label" for="address_id">{{ __('gh.orders.select_address') }}</label>
-                            <select id="address_id" name="address_id" class="form-select">
-                                <option value="">{{ __('gh.orders.new_address') }}</option>
-                                @foreach ($customer->addresses as $addr)
-                                    <option value="{{ $addr->id }}"
-                                        @selected((string) old('address_id', $order?->address_id) === (string) $addr->id)>
-                                        {{ $addr->label }} — {{ $addr->zone?->localizedName() }}
-                                    </option>
-                                @endforeach
-                            </select>
-                            @error('address_id')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
+                    @php
+                        $addressCards = $addressCards ?? [];
+                        $preferredAddressId = old('address_id', $preferredAddressId ?? $order?->address_id);
+                        $hasEligibleAddress = collect($addressCards)->contains(fn ($c) => ! empty($c['serviceable']));
+                        $showInlineNewAddress = ! $customer || ! $hasEligibleAddress || old('new_address.label') || old('new_address.full_address');
+                        $addressPanelI18n = [
+                            'default' => __('gh.customers.default_badge'),
+                            'unserviceable' => __('gh.orders.address_unserviceable'),
+                            'empty' => __('gh.orders.address_none'),
+                            'add' => __('gh.orders.add_address'),
+                            'saving' => __('gh.orders.address_saving'),
+                            'save_error' => __('gh.orders.address_save_failed'),
+                        ];
+                    @endphp
+                    <div class="col-12"
+                         data-gh-order-addresses
+                         data-store-url="{{ $addressStoreUrl ?? '' }}"
+                         data-has-customer="{{ $customer ? '1' : '0' }}"
+                         data-i18n='@json($addressPanelI18n)'>
+                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                            <h2 class="h6 card-title mb-0">{{ __('gh.orders.select_address') }}</h2>
+                            @if ($customer)
+                                <button type="button" class="btn btn-outline-primary btn-sm" data-gh-address-add-toggle>
+                                    {{ __('gh.orders.add_address') }}
+                                </button>
+                            @endif
                         </div>
-                    @endif
-                    <div class="col-12">
-                        <div class="border rounded p-3">
+
+                        <input type="hidden" name="address_id" id="gh_order_address_id"
+                               value="{{ $preferredAddressId }}">
+                        @error('address_id')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
+
+                        <div class="row g-2" data-gh-address-cards>
+                            @forelse ($addressCards as $card)
+                                @php $disabled = empty($card['serviceable']); @endphp
+                                <div class="col-12 col-md-6">
+                                    <label class="gh-address-card {{ (string) $preferredAddressId === (string) $card['id'] ? 'is-selected' : '' }} {{ $disabled ? 'is-disabled' : '' }}">
+                                        <input type="radio"
+                                               class="form-check-input mt-1"
+                                               name="address_id_radio"
+                                               value="{{ $card['id'] }}"
+                                               @checked((string) $preferredAddressId === (string) $card['id'])
+                                               @disabled($disabled)
+                                               data-gh-address-radio>
+                                        <span class="gh-address-card__body">
+                                            <span class="d-flex flex-wrap align-items-center gap-2">
+                                                <span class="hp-value">{{ $card['label'] }}</span>
+                                                @if (! empty($card['is_default']))
+                                                    <span class="badge text-bg-primary">{{ __('gh.customers.default_badge') }}</span>
+                                                @endif
+                                                @if ($disabled)
+                                                    <span class="badge text-bg-warning">{{ __('gh.orders.address_unserviceable') }}</span>
+                                                @endif
+                                            </span>
+                                            @if ($card['geo_path'] !== '')
+                                                <span class="small text-body-secondary d-block">{{ $card['geo_path'] }}</span>
+                                            @endif
+                                            <span class="small text-break d-block">{{ $card['full_address'] }}</span>
+                                        </span>
+                                    </label>
+                                </div>
+                            @empty
+                                @if ($customer)
+                                    <div class="col-12">
+                                        <p class="small text-body-secondary mb-0" data-gh-address-empty>{{ __('gh.orders.address_none') }}</p>
+                                    </div>
+                                @endif
+                            @endforelse
+                        </div>
+
+                        <div class="border rounded p-3 mt-2 {{ $showInlineNewAddress ? '' : 'd-none' }}"
+                             data-gh-address-new
+                             @unless($customer) data-inline-submit="1" @endunless>
                             <p class="form-label mb-2">{{ __('gh.orders.new_address') }}</p>
                             <div class="row g-2">
-                                <div class="col-md-3">
-                                    <label class="form-label" for="new_address_zone">{{ __('gh.fields.zone') }}</label>
-                                    <select id="new_address_zone" name="new_address[zone_id]" class="form-select">
-                                        <option value="">—</option>
-                                        @foreach ($zones as $zone)
-                                            <option value="{{ $zone->id }}" @selected((string) old('new_address.zone_id') === (string) $zone->id)>{{ $zone->localizedName() }}</option>
-                                        @endforeach
-                                    </select>
-                                </div>
-                                <div class="col-md-3">
+                                <div class="col-md-4">
                                     <label class="form-label" for="new_address_label">{{ __('gh.fields.label') }}</label>
-                                    <input id="new_address_label" name="new_address[label]" class="form-control" value="{{ old('new_address.label') }}">
+                                    <input id="new_address_label"
+                                           @unless($customer) name="new_address[label]" @endunless
+                                           data-field="label"
+                                           class="form-control"
+                                           value="{{ old('new_address.label') }}"
+                                           maxlength="80">
                                 </div>
-                                <div class="col-md-3">
-                                    <label class="form-label" for="new_address_building">{{ __('gh.fields.building') }}</label>
-                                    <input id="new_address_building" name="new_address[building]" class="form-control" value="{{ old('new_address.building') }}">
+                                @include('gh.partials.serviceable-zone-select', [
+                                    'serviceableZones' => $serviceableZones,
+                                    'fieldName' => $customer ? null : 'new_address[zone_id]',
+                                    'fieldId' => 'new_address_zone',
+                                    'zoneValue' => old('new_address.zone_id'),
+                                    'sizeClass' => '',
+                                    'required' => false,
+                                    'colClass' => 'col-md-8',
+                                    'showHint' => false,
+                                ])
+                                <div class="col-12">
+                                    <label class="form-label" for="new_address_full">{{ __('gh.fields.full_address') }}</label>
+                                    <textarea id="new_address_full"
+                                              @unless($customer) name="new_address[full_address]" @endunless
+                                              data-field="full_address"
+                                              class="form-control"
+                                              rows="3"
+                                              maxlength="500">{{ old('new_address.full_address') }}</textarea>
                                 </div>
-                                <div class="col-md-3">
-                                    <label class="form-label" for="new_address_street">{{ __('gh.fields.street') }}</label>
-                                    <input id="new_address_street" name="new_address[street]" class="form-control" value="{{ old('new_address.street') }}">
-                                </div>
+                                @if ($customer)
+                                    <div class="col-12">
+                                        <div class="form-check">
+                                            <input type="checkbox" class="form-check-input" id="new_address_is_default" data-field="is_default" value="1">
+                                            <label class="form-check-label" for="new_address_is_default">{{ __('gh.orders.address_make_default') }}</label>
+                                        </div>
+                                    </div>
+                                    <div class="col-12 d-flex flex-wrap gap-2">
+                                        <button type="button" class="btn btn-primary btn-sm" data-gh-address-save>{{ __('general.save') }}</button>
+                                        <button type="button" class="btn btn-outline-secondary btn-sm" data-gh-address-cancel>{{ __('general.cancel') }}</button>
+                                    </div>
+                                    <div class="col-12 form-text text-danger d-none" data-gh-address-error></div>
+                                @endif
                             </div>
                             @error('new_address.label')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
                             @error('new_address.zone_id')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
+                            @error('new_address.full_address')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
                         </div>
                     </div>
 
                     <div class="col-12">
-                        <h2 class="h6 card-title">{{ __('gh.orders.offerings') }}</h2>
-                        <p class="small text-body-secondary mb-2">{{ __('gh.orders.offerings_optional_hint') }}</p>
-                    </div>
-                    @if ($offerings->isEmpty())
-                        <div class="col-12"><p class="text-body-secondary small">{{ __('gh.orders.no_offerings') }}</p></div>
-                    @else
-                        <div class="col-12">
-                            <div class="table-responsive">
-                                <table class="table table-hr table-sm align-middle">
-                                    <thead>
-                                    <tr>
-                                        <th>{{ __('gh.fields.category') }}</th>
-                                        <th>{{ __('gh.fields.product') }}</th>
-                                        <th>{{ __('gh.fields.treatment') }}</th>
-                                        <th>{{ __('gh.orders.unit_estimate') }}</th>
-                                        <th style="min-width:6rem">{{ __('gh.orders.quantity') }}</th>
-                                    </tr>
-                                    </thead>
-                                    <tbody>
-                                    @foreach ($offerings as $i => $row)
-                                        @php
-                                            $o = $row['offering'];
-                                            $existing = $qtyByOffering->get($o->id);
-                                            $qty = old('lines.'.$i.'.quantity', $existing['quantity'] ?? '');
-                                        @endphp
-                                        <tr>
-                                            <td>{{ $o->product?->category?->localizedName() }}</td>
-                                            <td>
-                                                <div class="d-flex align-items-center gap-2">
-                                                    @if ($o->product?->imageUrl())
-                                                        <img class="gh-product-thumb" src="{{ $o->product->imageUrl() }}" alt="" width="40" height="40" loading="lazy" decoding="async">
-                                                    @else
-                                                        <span class="gh-product-thumb gh-product-thumb--fallback" aria-hidden="true"><i class="bi bi-image"></i></span>
-                                                    @endif
-                                                    <span>{{ $o->product?->localizedName() }}</span>
-                                                </div>
-                                            </td>
-                                            <td>{{ $o->treatment?->localizedName() }}</td>
-                                            <td class="hp-value"><x-money :amount="$row['unit_price']" currency="AED" />
-                                                <span class="small text-body-secondary">({{ __('gh.price_source.'.$row['source']) }})</span>
-                                            </td>
-                                            <td>
-                                                <input type="hidden" name="lines[{{ $i }}][offering_id]" value="{{ $o->id }}">
-                                                <input type="number" min="0" max="9999" name="lines[{{ $i }}][quantity]" class="form-control form-control-sm" value="{{ $qty }}">
-                                            </td>
-                                        </tr>
-                                    @endforeach
-                                    </tbody>
-                                </table>
-                            </div>
-                            @error('lines')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
-                        </div>
-                    @endif
-
-                    <div class="col-12">
-                        <h2 class="h6 card-title">{{ __('gh.orders.scheduled_pickup') }}</h2>
-                        <p class="small text-body-secondary mb-2">{{ __('gh.orders.driver_visibility_auto_hint') }}</p>
+                        <h2 class="h6 card-title">{{ __('gh.orders.schedule_section') }}</h2>
                     </div>
                     <div class="col-md-6">
-                        <label class="form-label" for="scheduled_pickup_at">{{ __('gh.orders.scheduled_pickup') }}</label>
+                        <label class="form-label" for="scheduled_pickup_at">{{ __('gh.orders.scheduled_pickup') }} <span class="text-danger" aria-hidden="true">*</span></label>
                         <input id="scheduled_pickup_at" type="datetime-local" name="scheduled_pickup_at" class="form-control" required
                                value="{{ old('scheduled_pickup_at', $order?->pickup_starts_at?->timezone($tz)->format('Y-m-d\\TH:i')) }}">
                         @error('scheduled_pickup_at')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
@@ -214,7 +263,6 @@
                         @error('scheduled_delivery_at')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
                         @error('scheduled_delivery_date')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
                         @error('scheduled_delivery_time')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
-                        <p class="small text-body-secondary mt-1 mb-0">{{ __('gh.orders.scheduled_delivery_required_hint') }}</p>
                         <x-gh.uae-tz-notice compact />
                     </div>
                 @else
@@ -228,17 +276,13 @@
                                @if ($order?->scheduled_delivery_at === null) required @endif
                                value="{{ old('scheduled_delivery_at', $order?->scheduled_delivery_at?->timezone($tz)->format('Y-m-d\\TH:i')) }}">
                         @error('scheduled_delivery_at')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
-                        <p class="small text-body-secondary mt-1 mb-0">
-                            @if ($order?->scheduled_delivery_at === null)
-                                {{ __('gh.orders.scheduled_delivery_legacy_required_hint') }}
-                            @else
-                                {{ __('gh.orders.scheduled_delivery_required_hint') }}
-                            @endif
-                        </p>
                         <x-gh.uae-tz-notice compact />
                     </div>
                 @endif
 
+                <div class="col-12">
+                    <h2 class="h6 card-title">{{ __('gh.orders.drivers_section') }}</h2>
+                </div>
                 <div class="col-md-6">
                     <label class="form-label" for="pickup_driver_id">{{ __('gh.orders.assign_pickup') }} <span class="text-danger" aria-hidden="true">*</span></label>
                     @if ($fullEdit)
@@ -266,9 +310,11 @@
                         @endforeach
                     </select>
                     @error('delivery_driver_id')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
-                    <p class="small text-body-secondary mt-1 mb-0">{{ __('gh.orders.delivery_driver_optional_hint') }}</p>
                 </div>
 
+                <div class="col-12">
+                    <h2 class="h6 card-title">{{ __('gh.orders.notes_section') }}</h2>
+                </div>
                 <div class="col-md-6">
                     <label class="form-label" for="scheduling_notes">{{ __('gh.orders.scheduling_notes') }}</label>
                     <textarea id="scheduling_notes" name="scheduling_notes" rows="2" class="form-control">{{ old('scheduling_notes', $order?->scheduling_notes) }}</textarea>
@@ -286,3 +332,10 @@
         </div>
     </div>
 @endsection
+
+@push('scripts')
+    @unless ($isEdit)
+        @vite(['resources/js/pages/gh-customer-selector.js'])
+    @endunless
+    @vite(['resources/js/pages/gh-order-addresses.js'])
+@endpush

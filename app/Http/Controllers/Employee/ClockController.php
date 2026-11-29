@@ -12,6 +12,7 @@ use App\Models\AttendancePhoto;
 use App\Models\User;
 use App\Services\Attendance\AttendanceCalculationEngine;
 use App\Services\Attendance\AttendancePhotoService;
+use App\Services\Attendance\AttendanceRequestDiagnostics;
 use App\Services\Attendance\AttendanceService;
 use App\Services\Attendance\ClockPageService;
 use App\Services\Attendance\DailyReportService;
@@ -31,11 +32,24 @@ class ClockController extends Controller
         private readonly ClockPageService $clockPage,
         private readonly DailyReportService $reports,
         private readonly AttendancePhotoService $photos,
+        private readonly AttendanceRequestDiagnostics $diagnostics,
     ) {}
 
     public function show(Request $request): View
     {
         return view('employee.clock', $this->clockPage->viewData($request->user()));
+    }
+
+    /**
+     * GET/HEAD on punch endpoints must never mutate attendance — send user to the form.
+     */
+    public function recoverMistakenGet(Request $request): RedirectResponse
+    {
+        $this->diagnostics->logFailure($request, 'mistaken_get_navigation', 302);
+
+        return redirect()
+            ->route('employee.clock')
+            ->with('warning', __('clock.use_button_not_url'));
     }
 
     public function storeFieldPhotos(StoreFieldPhotoRequest $request): RedirectResponse
@@ -87,6 +101,8 @@ class ClockController extends Controller
                 $location,
             );
         } catch (AttendanceException $e) {
+            $this->diagnostics->logFailure($request, 'clock_in_rejected', 422);
+
             throw ValidationException::withMessages(['shift_type' => __($e->getMessage())]);
         }
 
@@ -138,6 +154,8 @@ class ClockController extends Controller
                 $location,
             );
         } catch (AttendanceException $e) {
+            $this->diagnostics->logFailure($request, 'clock_out_rejected', 422);
+
             throw ValidationException::withMessages(['clock_out' => __($e->getMessage())]);
         }
 

@@ -18,8 +18,8 @@ use Tests\TestCase;
 
 /**
  * Pickup vs delivery assignment must stay separate on the driver board:
- * All may show historical pickup-linked orders, but Delivery tab / Open Delivery
- * require delivery_driver_id === authenticated driver.
+ * Daily Movement may show pickup-linked orders scheduled/active today, but Delivery
+ * tab / Open Delivery require delivery_driver_id === authenticated driver.
  */
 class DriverBoardTaskVisibilityTest extends TestCase
 {
@@ -57,11 +57,11 @@ class DriverBoardTaskVisibilityTest extends TestCase
         ]);
 
         $board = app(GhOrderBoardService::class);
-        $all = $board->boardForDriver($pickup, GhOrderBoardTab::ALL_ORDERS, 1);
+        $all = $board->boardForDriver($pickup, GhOrderBoardTab::DAILY_MOVEMENT, 1);
         $delivery = $board->boardForDriver($pickup, GhOrderBoardTab::DELIVERY, 1);
         $counts = collect($all['tabs'])->pluck('count', 'key');
 
-        $this->assertSame(1, (int) $counts[GhOrderBoardTab::ALL_ORDERS]);
+        $this->assertSame(1, (int) $counts[GhOrderBoardTab::DAILY_MOVEMENT]);
         $this->assertSame(0, (int) $counts[GhOrderBoardTab::DELIVERY]);
         $this->assertSame(1, $all['total']);
         $this->assertSame(0, $delivery['total']);
@@ -176,7 +176,7 @@ class DriverBoardTaskVisibilityTest extends TestCase
         ]);
 
         $board = app(GhOrderBoardService::class);
-        $pickupAll = $board->boardForDriver($pickup, GhOrderBoardTab::ALL_ORDERS, 1);
+        $pickupAll = $board->boardForDriver($pickup, GhOrderBoardTab::DAILY_MOVEMENT, 1);
         $pickupWorking = $board->boardForDriver($pickup, GhOrderBoardTab::WORKING, 1);
         $pickupDelivery = $board->boardForDriver($pickup, GhOrderBoardTab::DELIVERY, 1);
         $deliveryTab = $board->boardForDriver($delivery, GhOrderBoardTab::DELIVERY, 1);
@@ -216,11 +216,11 @@ class DriverBoardTaskVisibilityTest extends TestCase
 
         $order->forceFill(['status' => GhOrderStatus::DELIVERY])->save();
 
-        $afterAll = $board->boardForDriver($pickup, GhOrderBoardTab::ALL_ORDERS, 1);
+        $afterAll = $board->boardForDriver($pickup, GhOrderBoardTab::DAILY_MOVEMENT, 1);
         $afterDelivery = $board->boardForDriver($pickup, GhOrderBoardTab::DELIVERY, 1);
         $counts = collect($afterAll['tabs'])->pluck('count', 'key');
 
-        $this->assertSame(1, (int) $counts[GhOrderBoardTab::ALL_ORDERS]);
+        $this->assertSame(1, (int) $counts[GhOrderBoardTab::DAILY_MOVEMENT]);
         $this->assertSame(0, (int) $counts[GhOrderBoardTab::WORKING]);
         $this->assertSame(0, (int) $counts[GhOrderBoardTab::DELIVERY]);
         $this->assertSame(0, $afterDelivery['total']);
@@ -280,7 +280,7 @@ class DriverBoardTaskVisibilityTest extends TestCase
         $this->assertFalse((bool) $card['needs_delivery_driver']);
         $this->assertStringContainsString('/driver/delivery/'.$order->id, (string) $card['href']);
 
-        $allCard = collect($board->boardForDriver($pickup, GhOrderBoardTab::ALL_ORDERS, 1)['groups'])
+        $allCard = collect($board->boardForDriver($pickup, GhOrderBoardTab::DAILY_MOVEMENT, 1)['groups'])
             ->flatMap(fn ($g) => $g['orders'])
             ->firstWhere('id', $order->id);
         $this->assertTrue((bool) $allCard['can_execute_task']);
@@ -370,11 +370,11 @@ class DriverBoardTaskVisibilityTest extends TestCase
     private function assertDriverHasHistoricalAllOnly(User $pickup, GhOrder $order): void
     {
         $board = app(GhOrderBoardService::class);
-        $all = $board->boardForDriver($pickup, GhOrderBoardTab::ALL_ORDERS, 1);
+        $all = $board->boardForDriver($pickup, GhOrderBoardTab::DAILY_MOVEMENT, 1);
         $delivery = $board->boardForDriver($pickup, GhOrderBoardTab::DELIVERY, 1);
         $counts = collect($all['tabs'])->pluck('count', 'key');
 
-        $this->assertSame(1, (int) $counts[GhOrderBoardTab::ALL_ORDERS]);
+        $this->assertSame(1, (int) $counts[GhOrderBoardTab::DAILY_MOVEMENT]);
         $this->assertSame(0, (int) $counts[GhOrderBoardTab::DELIVERY]);
         $this->assertSame(0, $delivery['total']);
 

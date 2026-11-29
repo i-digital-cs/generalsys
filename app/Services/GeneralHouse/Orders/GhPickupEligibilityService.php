@@ -73,6 +73,22 @@ class GhPickupEligibilityService
         return $this->toUtcSql($now->copy()->timezone($this->timezone())->startOfDay()->addDay());
     }
 
+    /**
+     * Inclusive UTC bounds for the current business calendar day (Asia/Dubai by default).
+     *
+     * @return array{0: string, 1: string} [startUtcSql, endUtcSql]
+     */
+    public function businessDayUtcBounds(?Carbon $now = null): array
+    {
+        $now ??= $this->now();
+        $day = $now->copy()->timezone($this->timezone())->startOfDay();
+
+        return [
+            $this->toUtcSql($day),
+            $this->toUtcSql($day->copy()->endOfDay()),
+        ];
+    }
+
     public function initialStatus(Carbon $pickupStartsAt, ?Carbon $now = null): string
     {
         return $this->isEligibleForPickup($pickupStartsAt, $now)

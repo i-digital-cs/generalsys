@@ -7,6 +7,7 @@ use App\Support\GeneralHouse\GhCustomerType;
 use Database\Factories\GeneralHouse\GhCustomerFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
@@ -28,6 +29,7 @@ class GhCustomer extends Model
         'tax_registration_number',
         'status',
         'notes',
+        'price_list_id',
     ];
 
     protected static function newFactory(): GhCustomerFactory
@@ -48,6 +50,16 @@ class GhCustomer extends Model
     public function contracts(): HasMany
     {
         return $this->hasMany(GhB2bContract::class, 'customer_id');
+    }
+
+    public function priceList(): BelongsTo
+    {
+        return $this->belongsTo(GhPriceList::class, 'price_list_id');
+    }
+
+    public function offeringPrices(): HasMany
+    {
+        return $this->hasMany(GhCustomerOfferingPrice::class, 'customer_id');
     }
 
     public function isB2b(): bool

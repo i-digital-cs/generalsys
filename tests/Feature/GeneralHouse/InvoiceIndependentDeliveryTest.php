@@ -328,7 +328,7 @@ class InvoiceIndependentDeliveryTest extends TestCase
         );
     }
 
-    public function test_all_tab_lists_newest_first_and_search_works(): void
+    public function test_daily_movement_and_later_tabs_and_search_work(): void
     {
         $tz = 'Asia/Dubai';
         Carbon::setTestNow(Carbon::parse('2026-11-15 08:00:00', $tz));
@@ -351,17 +351,16 @@ class InvoiceIndependentDeliveryTest extends TestCase
         ]);
 
         $svc = app(GhOrderService::class);
-        $older = $svc->create([
+        $today = $svc->create([
             'customer_id' => $customer->id,
             'address_id' => $address->id,
             'lines' => [['offering_id' => $offering->id, 'quantity' => 1]],
-            'scheduled_pickup_at' => '2026-11-16 10:00',
-            'scheduled_delivery_at' => '2026-11-16 18:00',
+            'scheduled_pickup_at' => '2026-11-15 10:00',
+            'scheduled_delivery_at' => '2026-11-15 18:00',
             'pickup_driver_id' => $driver->id,
         ], $manager);
 
-        Carbon::setTestNow(Carbon::parse('2026-11-15 09:00:00', $tz));
-        $newer = $svc->create([
+        $future = $svc->create([
             'customer_id' => $customer->id,
             'address_id' => $address->id,
             'lines' => [['offering_id' => $offering->id, 'quantity' => 1]],
@@ -370,23 +369,28 @@ class InvoiceIndependentDeliveryTest extends TestCase
             'pickup_driver_id' => $driver->id,
         ], $manager);
 
-        $this->assertNotNull($older->scheduled_delivery_at);
-        $this->assertNotNull($newer->scheduled_delivery_at);
+        $this->assertNotNull($today->scheduled_delivery_at);
+        $this->assertNotNull($future->scheduled_delivery_at);
 
-        $board = app(GhOrderBoardService::class)->boardForAdmin(['tab' => GhOrderBoardTab::ALL_ORDERS]);
-        $this->assertSame(GhOrderBoardTab::ALL_ORDERS, $board['tab']);
-        $ids = collect($board['groups'])->flatMap(fn ($g) => collect($g['orders'])->pluck('id'))->all();
-        $this->assertSame([(int) $newer->id, (int) $older->id], array_slice($ids, 0, 2));
+        $daily = app(GhOrderBoardService::class)->boardForAdmin(['tab' => GhOrderBoardTab::DAILY_MOVEMENT]);
+        $this->assertSame(GhOrderBoardTab::DAILY_MOVEMENT, $daily['tab']);
+        $dailyIds = collect($daily['groups'])->flatMap(fn ($g) => collect($g['orders'])->pluck('id'))->all();
+        $this->assertContains((int) $today->id, $dailyIds);
+        $this->assertNotContains((int) $future->id, $dailyIds);
+
+        $later = app(GhOrderBoardService::class)->boardForAdmin(['tab' => GhOrderBoardTab::LATER]);
+        $laterIds = collect($later['groups'])->flatMap(fn ($g) => collect($g['orders'])->pluck('id'))->all();
+        $this->assertContains((int) $future->id, $laterIds);
 
         $this->actingAs($manager)
-            ->get(route('gh.orders.index', ['q' => '0501111222']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'q' => '0501111222']))
             ->assertOk()
-            ->assertSee($newer->reference, false);
+            ->assertSee($today->reference, false);
 
         $this->actingAs($manager)
-            ->get(route('gh.orders.index', ['q' => 'Searchable']))
+            ->get(route('gh.orders.index', ['tab' => 'later', 'q' => 'Searchable']))
             ->assertOk()
-            ->assertSee($older->reference, false);
+            ->assertSee($future->reference, false);
 
         $employee = User::factory()->employee()->create();
         $this->actingAs($employee)->get(route('gh.orders.index'))->assertForbidden();

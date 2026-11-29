@@ -5,12 +5,31 @@ namespace App\Services\Gross;
 use App\Models\Gross\GrossItem;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 
 class LowStockAlertService
 {
-    public function count(): int
+    /** Sidebar badge only — short TTL; not used for inventory math. */
+    public const COUNT_CACHE_TTL_SECONDS = 45;
+
+    private const COUNT_CACHE_KEY = 'gross.low_stock.count.v1';
+
+    public function count(bool $useCache = true): int
     {
-        return $this->baseQuery()->count();
+        if (! $useCache) {
+            return $this->baseQuery()->count();
+        }
+
+        return (int) Cache::remember(
+            self::COUNT_CACHE_KEY,
+            self::COUNT_CACHE_TTL_SECONDS,
+            fn (): int => $this->baseQuery()->count()
+        );
+    }
+
+    public function forgetCountCache(): void
+    {
+        Cache::forget(self::COUNT_CACHE_KEY);
     }
 
     /**

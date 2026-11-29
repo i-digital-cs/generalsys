@@ -10,22 +10,22 @@ class GhOrderPolicy
 {
     public function viewAny(User $user): bool
     {
-        return GhCatalogAccess::mayManage($user);
+        return GhCatalogAccess::mayOperate($user);
     }
 
     public function view(User $user, GhOrder $order): bool
     {
-        return GhCatalogAccess::mayManage($user);
+        return GhCatalogAccess::mayOperate($user);
     }
 
     public function create(User $user): bool
     {
-        return GhCatalogAccess::mayManage($user);
+        return GhCatalogAccess::mayOperate($user);
     }
 
     public function update(User $user, GhOrder $order): bool
     {
-        return GhCatalogAccess::mayManage($user);
+        return GhCatalogAccess::mayOperate($user);
     }
 
     /** Role gate only; status/pickup/financial eligibility lives in GhOrderDeletionService. */

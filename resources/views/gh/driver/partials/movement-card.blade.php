@@ -6,7 +6,7 @@
         ? route('gh.driver.delivery', $order)
         : route('gh.driver.pickup', $order);
     $addr = $order->address;
-    $addrLine = collect([$addr?->building, $addr?->street, $addr?->area])->filter()->implode(', ');
+    $addrLine = $addr?->fullAddressText() ?? '';
     $name = $order->customer?->localizedName();
     $scheduled = \App\Support\GeneralHouse\GhDateTimePresenter::format($movement->scheduledAt) ?? '—';
     $completed = \App\Support\GeneralHouse\GhDateTimePresenter::format($movement->completedAt);

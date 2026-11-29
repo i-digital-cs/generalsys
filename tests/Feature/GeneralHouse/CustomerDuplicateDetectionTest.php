@@ -3,6 +3,7 @@
 namespace Tests\Feature\GeneralHouse;
 
 use App\Models\GeneralHouse\GhCustomer;
+use App\Models\GeneralHouse\GhZone;
 use App\Models\User;
 use App\Services\GeneralHouse\Customers\GhCustomerService;
 use App\Support\GeneralHouse\GhCatalogStatus;
@@ -60,6 +61,7 @@ class CustomerDuplicateDetectionTest extends TestCase
     public function test_store_rejects_duplicate_phone_without_confirmation(): void
     {
         $manager = User::factory()->manager()->create();
+        $zone = GhZone::factory()->create(['status' => GhCatalogStatus::ACTIVE]);
         GhCustomer::factory()->create(['phone' => '0502223344']);
 
         $this->actingAs($manager)->post(route('gh.customers.store'), [
@@ -68,6 +70,8 @@ class CustomerDuplicateDetectionTest extends TestCase
             'name_en' => 'New',
             'phone' => '+971502223344',
             'status' => GhCatalogStatus::ACTIVE,
+            'zone_id' => $zone->id,
+            'full_address' => 'Addr',
         ])->assertSessionHasErrors('phone');
 
         $this->assertSame(1, GhCustomer::query()->where('phone', 'like', '%2223344%')->count());
@@ -76,6 +80,7 @@ class CustomerDuplicateDetectionTest extends TestCase
     public function test_store_allows_explicit_duplicate_phone(): void
     {
         $manager = User::factory()->manager()->create();
+        $zone = GhZone::factory()->create(['status' => GhCatalogStatus::ACTIVE]);
         GhCustomer::factory()->create(['phone' => '0503334455', 'name_ar' => 'أول']);
 
         $this->actingAs($manager)->post(route('gh.customers.store'), [
@@ -85,6 +90,8 @@ class CustomerDuplicateDetectionTest extends TestCase
             'phone' => '0503334455',
             'status' => GhCatalogStatus::ACTIVE,
             'allow_duplicate_phone' => '1',
+            'zone_id' => $zone->id,
+            'full_address' => 'Addr 2',
         ])->assertRedirect();
 
         $this->assertSame(2, GhCustomer::query()->get()->filter(

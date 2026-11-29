@@ -11,7 +11,7 @@ class StoreGhOrderRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return GhCatalogAccess::mayManage($this->user());
+        return GhCatalogAccess::mayOperate($this->user());
     }
 
     /** @return array<string, mixed> */
@@ -26,10 +26,11 @@ class StoreGhOrderRequest extends FormRequest
             'new_customer.phone' => ['nullable', 'string', 'max:40'],
             'new_customer.email' => ['nullable', 'email', 'max:190'],
 
-            'address_id' => ['nullable', 'integer', 'exists:gh_customer_addresses,id', 'required_without:new_address.label'],
+            'address_id' => ['nullable', 'integer', 'exists:gh_customer_addresses,id', 'required_without_all:new_address.label,new_address.full_address'],
             'new_address' => ['nullable', 'array'],
             'new_address.zone_id' => ['required_with:new_address.label', 'nullable', 'integer', 'exists:gh_zones,id'],
             'new_address.label' => ['required_without:address_id', 'nullable', 'string', 'max:80'],
+            'new_address.full_address' => ['required_without:address_id', 'nullable', 'string', 'max:500'],
             'new_address.building' => ['nullable', 'string', 'max:120'],
             'new_address.street' => ['nullable', 'string', 'max:190'],
             'new_address.area' => ['nullable', 'string', 'max:120'],

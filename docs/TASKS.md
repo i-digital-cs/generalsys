@@ -1785,3 +1785,97 @@ Example:
   Next task allowed: yes (owner review) — no commit/push/deploy until requested
   DATABASE CHANGES: NO
   ```
+- [x] 2026-11-25 **GH-10 Board Card Stack** Phase B PASS (owner review) — TEST only. Admin Daily Movement customer stacks by `customer_id` within zone; max 4 peeks + `+N`; Expand/Collapse; singles flat; Driver board stays flat; GH-09 sequencing untouched. Docs: `docs/general-house/ORDER_BOARD_V2.md`. **Not committed / not deployed.**
+  ```text
+  Task ID: GH-10 Board Card Stack
+  Commands: php artisan test --filter='OrderBoardCardStackTest|OrderBoardV2Test|OrderBoardDailyMovementTest|Gh09RouteSequenceTest|OrderSequencePermissionsTest|CustomerCareRoleAccessTest'; vendor/bin/pint --dirty; npm run build
+  Automated tests: PASS (40 passed / 384 assertions in that pack; CardStack alone 12/88)
+  UI/UX (AR+EN, RTL+LTR): PASS (stack keys + reduced-motion)
+  Next task allowed: yes (owner) — GH-11 authorized separately
+  DATABASE CHANGES: NO
+  ```
+- [x] 2026-11-25 **GH-11 Driver Quick Action Modals** Phase B PASS (owner review) — TEST only. Board CTAs → Bootstrap modal → JSON context + existing confirm endpoints (`expectsJson`); server-now timestamp; payment UI only for ISSUED unpaid (`remaining_due` confirmed-only); legacy full-page + custody-only cash preserved; SoftDeletes/assignment/idempotency preserved. Docs: `docs/general-house/GH11_DRIVER_QUICK_ACTION_MODALS.md`. **Not committed / not deployed.**
+  ```text
+  Task ID: GH-11 Driver Quick Action Modals
+  Commands: php artisan test --filter='DriverQuickActionModalTest|DriverDeliveryPaymentTest|DriverWorkspaceTest|OrderBoardV2Test|OrderBoardCardStackTest|Gh09RouteSequenceTest'; vendor/bin/pint --dirty; npm run build; php artisan route:list --name=gh.driver
+  Automated tests: PASS (64 passed / 531 assertions)
+  UI/UX (AR+EN, RTL+LTR, mobile modal): PASS (keys + modal)
+  Next task allowed: no until owner review / next authorization
+  DATABASE CHANGES: NO
+  SCHEMA MIGRATIONS CREATED: NOT APPLICABLE
+  DATA MIGRATION OR BACKFILL: NOT APPLICABLE
+  PRODUCTION DEPLOYMENT PROCEDURE: BLOCKED (TEST only; no commit/push/deploy)
+  HARDCODED ID SAFETY: NOT APPLICABLE
+  DATABASE MIGRATION POLICY: PASS
+  ```
+- [x] 2026-11-25 **GH FINAL INTEGRATION AUDIT** — TEST only verification. Suite 570 pass / 7 skip; LangParity initially FAIL. Reports under `docs/general-house/GH_FINAL_*.md`, `GH_LIVE_*.md`, `GH_OWNER_MANUAL_ACCEPTANCE_CHECKLIST.md`. Overall CONDITIONAL PASS / LIVE NO-GO. **No LIVE package.**
+  ```text
+  Task ID: GH FINAL INTEGRATION AUDIT
+  Automated tests: GH PASS; LangParity FAIL (at audit time)
+  Next task allowed: yes (owner) — remediation authorized via continue
+  ```
+- [x] 2026-11-25 **GH audit remediation** (D-GH-F-001…003) — Align `lang/ar/gh.php` import.errors key order; quick-action tab counter sync; `expected_remaining_due` handshake on delivery confirm (modal + legacy form). Tests: `DriverQuickActionModalTest|DriverDeliveryPaymentTest|LangParityTest` PASS; Vite `app-BeeIzfFi.js`. Docs updated. **Not committed / not deployed.**
+  ```text
+  Task ID: GH AUDIT REMEDIATION D-GH-F-001..003
+  Commands: php artisan test --filter='DriverQuickActionModalTest|LangParityTest|DriverDeliveryPaymentTest'; vendor/bin/pint --dirty; npm run build
+  Automated tests: PASS (18 / 8618 assertions in that pack)
+  UI/UX: N/A automated; visual still owner checklist
+  Next task allowed: yes (owner) — isolated LIVE package only on request
+  DATABASE CHANGES: NO
+  ```
+- [x] 2026-11-25 **GH-12/13/14 Phase A read-only audit** — Customer selector empty-query blocked (client+server); B2B not API-filtered (UX discoverability after select→typeahead; TEST 1 B2B empty phone vs 8 B2C); GH-14 B2C preferential pricing architecture without fake contracts. Reports: `docs/general-house/GH12_GH13_CUSTOMER_SELECTOR_AND_B2B_AUDIT.md`, `GH14_INDIVIDUAL_SPECIAL_PRICING_ARCHITECTURE.md`. **No code/migrations.**
+  ```text
+  Task ID: GH-12/13/14 PHASE A AUDIT
+  Automated tests: N/A (read-only)
+  UI/UX: N/A
+  Next task allowed: no until owner approves Phase B (GH-12/13) and/or GH-14 design decisions
+  DATABASE CHANGES: NO
+  ```
+- [x] 2026-11-25 **GH-12/GH-13 Phase B PASS (owner review)** — Empty-query browse ≤25 ACTIVE; focus/click opens panel; All/Individuals/Companies filter; EN Individual/Company labels; B2B no-phone selectable; contract/address policies unchanged; no migrations. Report: `docs/general-house/GH12_GH13_PHASE_B_IMPLEMENTATION.md`. Vite `gh-customer-selector-DLXPt__I.js`. **Not committed / not deployed.**
+  ```text
+  Task ID: GH-12/GH-13 Phase B
+  Commands: php artisan test --filter='CustomerSearchSelectorTest|OrderAddressSelectionTest|OrdersTest::test_b2b_order_can_be_created|OrdersTest::test_order_can_be_created_without|LangParityTest'; pint --dirty; npm run build
+  Automated tests: PASS (18 passed)
+  UI/UX (AR+EN, RTL assert): PASS (keys + create page); visual owner
+  Next task allowed: yes (owner) — GH-14 still design-only until authorized
+  DATABASE CHANGES: NO
+  ```
+- [x] 2026-11-25 **GH-14 Phase B Option C STOP (owner review)** — TEST only. Reusable B2C price lists + customer overrides; precedence Override→Price List→Standard; B2B contracts unchanged; issued invoices untouched. Migration `2026_11_25_120000_gh14_individual_special_pricing.php`; backup `~/backups/gh14_pre_pricing_20261125T111349Z.sql`. Report: `docs/general-house/GH14_PHASE_B_IMPLEMENTATION.md`. **Not committed / not deployed / no LIVE.**
+  ```text
+  Task ID: GH-14 Phase B (Option C)
+  Commands: php artisan migrate --force --path=database/migrations/2026_11_25_120000_gh14_individual_special_pricing.php; php artisan test --filter='Gh14|GhPricingResolver|CustomersZonesContracts|CustomerSearchSelector|OrdersTest|CustomerCareRoleAccess|LangParity'; vendor/bin/pint --dirty; npm run build
+  Automated tests: PASS (54 passed / 8897 assertions in that pack)
+  UI/UX (AR+EN keys, Manager price-list + B2C customer pricing card): PASS (automated keys); visual owner
+  Next task allowed: no until owner visual review
+  DATABASE CHANGES: YES
+  SCHEMA MIGRATIONS CREATED: YES
+  DATA MIGRATION OR BACKFILL: NO
+  PRODUCTION DEPLOYMENT PROCEDURE: BLOCKED (TEST only; no LIVE)
+  HARDCODED ID SAFETY: NOT APPLICABLE
+  DATABASE MIGRATION POLICY: PASS
+  ```
+- [x] 2026-11-25 **GH-09 UAT sequencing mobile audit (read-only)** — Owner cannot reorder on Daily Movement: sequencing CTA + Sortable only on `tab=pickup|delivery&mode=sequence`; Daily has stacks/`sortable=false`; `?tab=daily&mode=sequence` stripped. Assets/Sortable OK. Report: `docs/general-house/GH09_UAT_SEQUENCING_MOBILE_AUDIT.md`. **No code/migrations.**
+  ```text
+  Task ID: GH-09 UAT sequencing mobile audit
+  Automated tests: N/A (read-only)
+  UI/UX: N/A
+  Next task allowed: no until owner approves Phase B fix scope
+  DATABASE CHANGES: NO
+  ```
+- [x] 2026-11-25 **GH-09 Global Daily Sequencing architecture (read-only)** — Owner rejects deep-link-only; requires Daily Reorder with global cross-driver sequence + optional driver filter merge; Pickup/Delivery remain independent; SSOT proposal `gh_ops_route_*` + dual-write to existing driver positions; derivation + Ahmed merge algorithm documented. Report: `docs/general-house/GH09_GLOBAL_DAILY_SEQUENCING_ARCHITECTURE.md`. **No code/migrations.**
+  ```text
+  Task ID: GH-09 Global Daily Sequencing Architecture
+  Automated tests: N/A (read-only)
+  UI/UX: N/A
+  Next task allowed: no until owner approves D1–D6 + Phase B
+  DATABASE CHANGES: NO (proposed only)
+  ```
+- [x] 2026-11-25 **GH-09 V2 Global Mixed Sequencing STOP (owner review)** — TEST only. Option A: one mixed PICKUP+DELIVERY global sequence; Daily Reorder; filtered merge; Pickup/Delivery redirect to Daily; legacy `gh_driver_list_*` non-writable; migration `2026_11_25_160000_gh09_v2_global_mixed_ops_sequence.php`; backup `~/backups/gh09v2_pre_global_20261125T142112Z.sql`. Docs: `GH09_V2_GLOBAL_MIXED_SEQUENCING_IMPLEMENTATION.md`, `GH09_V2_MIGRATION_AND_COMPATIBILITY.md`, `GH09_V2_ACCEPTANCE_MATRIX.md`. **Not committed / not deployed / no LIVE.**
+  ```text
+  Task ID: GH-09 V2 Global Mixed Sequencing
+  Commands: migrate --path=…160000…; php artisan test --filter='Gh09V2|Gh09RouteSequence|OrderBoardCardStack|LangParity|DriverQuickAction'; pint --dirty; npm run build
+  Automated tests: PASS (34 / 8811)
+  UI/UX: PASS (keys); visual owner
+  Next task allowed: no
+  DATABASE CHANGES: YES | SCHEMA: YES | BACKFILL: YES (empty legacy) | PROD: BLOCKED | POLICY: PASS
+  ```

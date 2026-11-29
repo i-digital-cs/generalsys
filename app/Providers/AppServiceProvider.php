@@ -8,10 +8,13 @@ use App\Models\GeneralHouse\GhB2bContract;
 use App\Models\GeneralHouse\GhCreditNote;
 use App\Models\GeneralHouse\GhCustomer;
 use App\Models\GeneralHouse\GhDebitAdjustment;
+use App\Models\GeneralHouse\GhEmirate;
 use App\Models\GeneralHouse\GhFinancialCorrection;
+use App\Models\GeneralHouse\GhGeoArea;
 use App\Models\GeneralHouse\GhInvoice;
 use App\Models\GeneralHouse\GhOrder;
 use App\Models\GeneralHouse\GhPayment;
+use App\Models\GeneralHouse\GhPriceList;
 use App\Models\GeneralHouse\GhProduct;
 use App\Models\GeneralHouse\GhProductOffering;
 use App\Models\GeneralHouse\GhRefund;
@@ -44,10 +47,13 @@ use App\Policies\GeneralHouse\GhB2bContractPolicy;
 use App\Policies\GeneralHouse\GhCreditNotePolicy;
 use App\Policies\GeneralHouse\GhCustomerPolicy;
 use App\Policies\GeneralHouse\GhDebitAdjustmentPolicy;
+use App\Policies\GeneralHouse\GhEmiratePolicy;
 use App\Policies\GeneralHouse\GhFinancialCorrectionPolicy;
+use App\Policies\GeneralHouse\GhGeoAreaPolicy;
 use App\Policies\GeneralHouse\GhInvoicePolicy;
 use App\Policies\GeneralHouse\GhOrderPolicy;
 use App\Policies\GeneralHouse\GhPaymentPolicy;
+use App\Policies\GeneralHouse\GhPriceListPolicy;
 use App\Policies\GeneralHouse\GhProductOfferingPolicy;
 use App\Policies\GeneralHouse\GhProductPolicy;
 use App\Policies\GeneralHouse\GhRefundPolicy;
@@ -128,9 +134,12 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(GhTreatment::class, GhTreatmentPolicy::class);
         Gate::policy(GhProduct::class, GhProductPolicy::class);
         Gate::policy(GhProductOffering::class, GhProductOfferingPolicy::class);
+        Gate::policy(GhEmirate::class, GhEmiratePolicy::class);
+        Gate::policy(GhGeoArea::class, GhGeoAreaPolicy::class);
         Gate::policy(GhZone::class, GhZonePolicy::class);
         Gate::policy(GhCustomer::class, GhCustomerPolicy::class);
         Gate::policy(GhB2bContract::class, GhB2bContractPolicy::class);
+        Gate::policy(GhPriceList::class, GhPriceListPolicy::class);
         Gate::policy(GhOrder::class, GhOrderPolicy::class);
         Gate::policy(GhInvoice::class, GhInvoicePolicy::class);
         Gate::policy(GhPayment::class, GhPaymentPolicy::class);
@@ -148,6 +157,7 @@ class AppServiceProvider extends ServiceProvider
             $user = auth()->user();
             $count = 0;
 
+            // Permission gate outside cache — count itself is global (45s TTL).
             if (GrossAccess::mayAccessGross($user)) {
                 $count = app(LowStockAlertService::class)->count();
             }
@@ -158,6 +168,7 @@ class AppServiceProvider extends ServiceProvider
                 'ios_url' => null,
             ];
 
+            // Permission gate outside cache — readiness payloads are channel-scoped (45s TTL).
             if (GnrlAppAccess::mayDownload($user)) {
                 $policies = app(GhAppVersionPolicyService::class);
                 $androidReady = false;

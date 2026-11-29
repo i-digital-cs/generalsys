@@ -4,6 +4,7 @@ namespace Tests\Feature\GeneralHouse;
 
 use App\Models\GeneralHouse\GhB2bContract;
 use App\Models\GeneralHouse\GhCustomer;
+use App\Models\GeneralHouse\GhGeoArea;
 use App\Models\GeneralHouse\GhProduct;
 use App\Models\GeneralHouse\GhProductOffering;
 use App\Models\GeneralHouse\GhServiceCategory;
@@ -366,8 +367,9 @@ class GhExcelImportTest extends TestCase
     {
         $manager = $this->manager();
         $product = GhProduct::factory()->create(['code' => 'KAN-001']);
-        GhTreatment::factory()->create(['name_en' => 'Wash & Iron']);
-        GhTreatment::factory()->create(['name_en' => 'Iron Only']);
+        $wash = GhTreatment::factory()->create(['name_en' => 'Wash & Iron']);
+        $iron = GhTreatment::factory()->create(['name_en' => 'Iron Only']);
+        $product->category->treatments()->syncWithoutDetaching([$wash->id, $iron->id]);
         $file = $this->xlsx([
             ['product_code', 'treatment_name_en', 'standard_price', 'tax_class'],
             ['KAN-001', 'Wash & Iron', '12.00', 'STANDARD_RATED'],
@@ -390,22 +392,28 @@ class GhExcelImportTest extends TestCase
     public function test_zone_and_customer_imports_create_records_with_address_and_skip_identity_less_rows(): void
     {
         $manager = $this->manager();
+        $uae = GhGeoArea::query()->whereNull('parent_id')->where('name_en', 'UAE')->firstOrFail();
+        $dubai = GhGeoArea::query()->where('parent_id', $uae->id)->where('name_en', 'Dubai')->firstOrFail();
+        $sharjah = GhGeoArea::query()->where('parent_id', $uae->id)->where('name_en', 'Sharjah')->firstOrFail();
+        GhGeoArea::factory()->childOf($dubai)->create(['name_en' => 'Dubai City', 'name_ar' => 'مدينة دبي', 'type' => 'area']);
+        GhGeoArea::factory()->childOf($sharjah)->create(['name_en' => 'Al Majaz', 'name_ar' => 'المجاز', 'type' => 'area']);
+
         $zones = $this->xlsx([
-            ['name_ar', 'name_en', 'min_order_amount', 'min_order_policy'],
-            ['مدينة دبي', 'Dubai City', '50', 'VALIDATION_ONLY'],
-            ['الشارقة', 'Sharjah', '', ''],
-            ['خطأ', 'Bad', '12.345', ''],
+            ['geo_path_en', 'name_ar', 'name_en', 'min_order_amount', 'min_order_policy'],
+            ['UAE/Dubai/Dubai City', 'مدينة دبي', 'Dubai City', '50', 'VALIDATION_ONLY'],
+            ['UAE/Sharjah/Al Majaz', 'المجاز', 'Al Majaz', '', ''],
+            ['UAE/Dubai/Nope', 'خطأ', 'Bad', '12.345', ''],
         ]);
         $token = $this->tokenFrom($this->preview($manager, 'zones', ['file' => $zones]));
         $this->actingAs($manager)->post(route('gh.import.confirm', ['entity' => 'zones', 'token' => $token]));
-        $this->assertSame(2, GhZone::query()->count());
+        $this->assertSame(2, GhZone::query()->whereIn('name_en', ['Dubai City', 'Al Majaz'])->count());
 
         $customers = $this->xlsx([
-            ['type', 'name_ar', 'name_en', 'phone', 'email', 'zone_name_en', 'label', 'building', 'is_default'],
-            ['B2C', 'أحمد', 'Ahmed', '971501234567', '', 'Dubai City', 'Home', 'Villa 1', '1'],
-            ['B2B', 'فندق', 'Hotel', '', 'Laundry@Hotel.example', '', '', '', ''],
-            ['B2C', 'بلا هوية', 'No identity', '', '', '', '', '', ''],
-            ['B2C', 'مكرر', 'Dup', '971501234567', '', '', '', '', ''],
+            ['type', 'name_ar', 'name_en', 'phone', 'email', 'geo_path_en', 'zone_name_en', 'label', 'building', 'is_default'],
+            ['B2C', 'أحمد', 'Ahmed', '971501234567', '', 'UAE/Dubai/Dubai City', 'Dubai City', 'Home', 'Villa 1', '1'],
+            ['B2B', 'فندق', 'Hotel', '', 'Laundry@Hotel.example', '', '', '', '', ''],
+            ['B2C', 'بلا هوية', 'No identity', '', '', '', '', '', '', ''],
+            ['B2C', 'مكرر', 'Dup', '971501234567', '', '', '', '', '', ''],
         ]);
         $token = $this->tokenFrom($this->preview($manager, 'customers', ['file' => $customers]));
         $preview = app(GhImportService::class)->previewFor('customers', $token, $manager);

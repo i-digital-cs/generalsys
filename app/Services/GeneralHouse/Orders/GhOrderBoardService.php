@@ -4,12 +4,14 @@ namespace App\Services\GeneralHouse\Orders;
 
 use App\Models\GeneralHouse\GhOrder;
 use App\Models\User;
+use App\Support\GeneralHouse\GhCatalogAccess;
 use App\Support\GeneralHouse\GhDateTimePresenter;
+use App\Support\GeneralHouse\GhOrderAccess;
 use App\Support\GeneralHouse\GhOrderBoardTab;
 use App\Support\GeneralHouse\GhOrderEventType;
 use App\Support\GeneralHouse\GhOrderStatus;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
@@ -18,20 +20,22 @@ use Illuminate\Support\Collection;
  *
  * Status → tab mapping (UI only; lifecycle stays in GhOrderStateService):
  *
- * | Tab      | Admin/Manager                                      | Driver                                              |
- * |----------|----------------------------------------------------|-----------------------------------------------------|
- * | Later    | status = LATER                                     | pickup_driver = me AND status = LATER               |
- * | Actions  | attention filter (not a status)                    | attention filter for my assignments                 |
- * | Pickup   | status = PICKUP                                    | actionable pickups (PICKUP + LATER in lead window)  |
- * | All      | non-cancelled                                     | pickup OR delivery driver = me (may include         |
- * |          |                                                    | DELIVERY with null delivery_driver after my pickup) |
- * | Working  | status = WORKING                                   | WORKING where I am pickup or delivery driver (RO)   |
- * | Delivery | status = DELIVERY                                  | delivery_driver = me AND status = DELIVERY          |
- * | Complete | status = COMPLETED                                 | COMPLETED where I was pickup or delivery driver     |
+ * | Tab             | Admin/Manager                                      | Driver                                              |
+ * |-----------------|----------------------------------------------------|-----------------------------------------------------|
+ * | Later           | status = LATER                                     | pickup_driver = me AND status = LATER               |
+ * | Action          | attention filter (admin-only)                      | not available                                       |
+ * | Daily Movement  | Dubai-day operational timestamps (non-cancelled)   | same date filter scoped to my assignments           |
+ * | Pickup          | status = PICKUP                                    | actionable pickups (PICKUP + LATER in lead window)  |
+ * | In Progress     | status = WORKING                                   | WORKING where I am pickup or delivery driver (RO)   |
+ * | Delivery        | status = DELIVERY                                  | delivery_driver = me AND status = DELIVERY          |
+ * | Completed       | status = COMPLETED                                 | COMPLETED where I was pickup or delivery driver     |
  * Driver CTAs / hrefs require the matching stage assignment (assertCanOpenTask). |
  *
- * Actions (filtered view): overdue PICKUP windows, missing stage driver, or
+ * Action (admin-only): overdue PICKUP windows, missing stage driver, or
  * open failed attempts on PICKUP/DELIVERY. Never invents a new status.
+ * Daily Movement: pickup_starts_at / scheduled_delivery_at / picked_up_at /
+ * delivered_at overlapping Asia/Dubai today (deduped). Overdue yesterday orders
+ * stay visible on lifecycle + Action tabs.
  */
 final class GhOrderBoardService
 {
@@ -44,8 +48,9 @@ final class GhOrderBoardService
     public function __construct(
         private readonly GhPickupEligibilityService $eligibility,
         private readonly GhDriverWorkspaceService $workspace,
-        private readonly GhDriverMovementLogService $movements,
         private readonly GhOrderWarningService $warnings,
+        private readonly GhDriverRouteSequenceService $sequences,
+        private readonly GhOpsGlobalSequenceService $globalSequence,
     ) {}
 
     /**
@@ -54,7 +59,12 @@ final class GhOrderBoardService
     public function tabMeta(?User $driver = null): array
     {
         $out = [];
+        $actor = $driver ?? auth()->user();
         foreach (GhOrderBoardTab::ALL as $tab) {
+            // GH-04/05: Action tab is Manager-only (not Customer Care / drivers).
+            if (GhOrderBoardTab::isAdminOnly($tab) && ! GhCatalogAccess::mayManage($actor instanceof User ? $actor : null)) {
+                continue;
+            }
             $out[] = [
                 'key' => $tab,
                 'label' => __('gh.board.tabs.'.$tab),
@@ -70,10 +80,13 @@ final class GhOrderBoardService
         $tab = GhOrderBoardTab::normalize($tab);
 
         if ($driver !== null) {
+            if (GhOrderBoardTab::isAdminOnly($tab)) {
+                return 0;
+            }
+
             return match ($tab) {
-                GhOrderBoardTab::ALL_ORDERS => $this->driverAllOrdersQuery($driver)->count(),
+                GhOrderBoardTab::DAILY_MOVEMENT => $this->driverDailyMovementQuery($driver)->count(),
                 GhOrderBoardTab::LATER => $this->driverLaterQuery($driver)->count(),
-                GhOrderBoardTab::ACTIONS => $this->driverActionsOrders($driver)->count(),
                 GhOrderBoardTab::PICKUP => $this->workspace->actionablePickupsQuery($driver)->count(),
                 GhOrderBoardTab::WORKING => $this->driverWorkingQuery($driver)->count(),
                 GhOrderBoardTab::DELIVERY => $this->workspace->actionableDeliveriesQuery($driver)->count(),
@@ -99,10 +112,16 @@ final class GhOrderBoardService
     public function boardForAdmin(array $filters = []): array
     {
         $tab = GhOrderBoardTab::normalize((string) ($filters['tab'] ?? ''));
+        $mode = strtolower(trim((string) ($filters['mode'] ?? '')));
+
+        if ($mode === 'sequence' && $tab === GhOrderBoardTab::DAILY_MOVEMENT) {
+            return $this->boardForAdminGlobalSequencing($filters);
+        }
+
         $page = max(1, (int) ($filters['page'] ?? 1));
         $perPage = self::ADMIN_PER_PAGE;
-
         $base = $this->adminQueryForTab($tab, $filters);
+
         $total = (clone $base)->count();
         $pager = $this->pagerMeta($page, $perPage, $total);
 
@@ -120,14 +139,276 @@ final class GhOrderBoardService
             ->forPage($pager['page'], $perPage)
             ->get();
 
+        $canOpenSequence = GhOrderAccess::mayOperate(auth()->user())
+            && $tab === GhOrderBoardTab::DAILY_MOVEMENT;
+
         return [
             'tab' => $tab,
             'tabs' => $this->tabMeta(null),
             'groups' => $this->groupByArea($orders, $tab, role: 'admin'),
             'total' => $total,
             'role' => 'admin',
+            'sortable' => false,
+            'sequencing_mode' => false,
+            'can_open_sequencing' => $canOpenSequence,
+            'reorder_url' => null,
+            'reorder_driver_user_id' => null,
+            'driver_lanes' => [],
+            'unassigned' => null,
+            'list_type' => null,
             'pager' => $pager,
         ];
+    }
+
+    /**
+     * GH-09 V2 — Daily Movement mixed global sequencing (no pagination).
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    public function boardForAdminGlobalSequencing(array $filters = []): array
+    {
+        $canMutate = GhOrderAccess::mayReorderDriverLists(auth()->user());
+        $filterDriverId = (int) ($filters['sequence_driver_user_id'] ?? $filters['pickup_driver_id'] ?? 0);
+        if ($filterDriverId < 1) {
+            $filterDriverId = (int) ($filters['delivery_driver_id'] ?? 0);
+        }
+        $filterDriverId = $filterDriverId > 0 ? $filterDriverId : null;
+
+        $state = $this->globalSequence->effectiveGlobal(auth()->user(), $filterDriverId);
+        [$startUtc, $endUtc] = $this->eligibility->businessDayUtcBounds();
+
+        $groups = [];
+        foreach ($state['groups'] as $g) {
+            $tasks = [];
+            foreach ($g['tasks'] as $t) {
+                /** @var GhOrder $order */
+                $order = $t['order'];
+                $card = $this->presentCard(
+                    $order,
+                    GhOrderBoardTab::DAILY_MOVEMENT,
+                    'admin',
+                    count($tasks) + 1,
+                    null,
+                );
+                $card['task_key'] = $t['task_key'];
+                $card['task_type'] = $t['task_type'];
+                $card['driver_user_id'] = $t['driver_user_id'];
+                $card['driver_name'] = $t['driver_name'];
+                $card['assigned'] = $t['assigned'];
+                $card['outside_today'] = ! $this->orderTouchesBusinessDay($order, $startUtc, $endUtc);
+                $tasks[] = $card;
+            }
+            $groups[] = [
+                'key' => $g['group_key'],
+                'name' => $g['name'],
+                'count' => count($tasks),
+                'orders' => $tasks,
+                'group_drag_enabled' => $filterDriverId === null,
+            ];
+        }
+
+        $drivers = User::query()
+            ->where('role', User::ROLE_DRIVER)
+            ->where('status', User::STATUS_ACTIVE)
+            ->orderBy('name_ar')
+            ->get(['id', 'name_ar', 'name_en']);
+
+        return [
+            'tab' => GhOrderBoardTab::DAILY_MOVEMENT,
+            'tabs' => $this->tabMeta(null),
+            'groups' => [],
+            'total' => count($state['flat_task_keys']),
+            'role' => 'admin',
+            'sortable' => $canMutate,
+            'sequencing_mode' => true,
+            'global_mixed_sequence' => true,
+            'can_open_sequencing' => $canMutate,
+            'can_mutate_sequence' => $canMutate,
+            'sequence_groups' => $groups,
+            'filter_driver_user_id' => $filterDriverId,
+            'sequence_drivers' => $drivers,
+            'revision' => $state['revision'],
+            'undo_available' => $state['undo_available'],
+            'apply_url' => route('gh.orders.sequence.apply'),
+            'undo_url' => route('gh.orders.sequence.undo'),
+            'list_type' => null,
+            'driver_lanes' => [],
+            'unassigned' => null,
+            'pager' => null,
+            'group_drag_enabled' => $filterDriverId === null,
+            'filtered_group_drag_disabled_reason' => $filterDriverId !== null
+                ? __('gh.board.sequence_filtered_group_drag_disabled')
+                : null,
+        ];
+    }
+
+    private function orderTouchesBusinessDay(GhOrder $order, string $startUtcSql, string $endUtcSql): bool
+    {
+        $start = \Carbon\Carbon::parse($startUtcSql);
+        $end = \Carbon\Carbon::parse($endUtcSql);
+        foreach (['pickup_starts_at', 'scheduled_delivery_at', 'picked_up_at', 'delivered_at'] as $col) {
+            $v = $order->{$col};
+            if ($v === null) {
+                continue;
+            }
+            $ts = $v instanceof CarbonInterface ? $v->copy()->utc() : \Carbon\Carbon::parse((string) $v)->utc();
+            if ($ts->betweenIncluded($start, $end)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Legacy GH-09 multi-driver sequencing board (redirected to Daily V2 in controller).
+     *
+     * @return array<string, mixed>
+     */
+    public function boardForAdminSequencing(string $tab): array
+    {
+        $tab = GhOrderBoardTab::normalize($tab);
+        $listType = $tab === GhOrderBoardTab::DELIVERY
+            ? GhDriverWorkspaceService::LIST_DELIVERY
+            : GhDriverWorkspaceService::LIST_PICKUP;
+        $canMutate = GhOrderAccess::mayReorderDriverLists(auth()->user());
+
+        $driverColumn = $listType === GhDriverWorkspaceService::LIST_DELIVERY
+            ? 'delivery_driver_id'
+            : 'pickup_driver_id';
+
+        $driverIds = $this->adminQueryForTab($tab, [])
+            ->whereNotNull($driverColumn)
+            ->distinct()
+            ->pluck($driverColumn)
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        $drivers = User::query()
+            ->whereIn('id', $driverIds ?: [0])
+            ->where('role', User::ROLE_DRIVER)
+            ->orderBy('name_en')
+            ->orderBy('name_ar')
+            ->get()
+            ->keyBy('id');
+
+        $routes = $this->sequences->effectiveRoutesForDrivers($drivers, $listType);
+        $lanes = [];
+        $total = 0;
+        foreach ($driverIds as $did) {
+            $driver = $drivers->get($did);
+            if ($driver === null) {
+                continue;
+            }
+            $route = $routes[$did] ?? [
+                'revision' => 0,
+                'undo_available' => false,
+                'groups' => [],
+                'flat_order_ids' => [],
+            ];
+            $groups = [];
+            $seq = 1;
+            $presentKeys = [];
+            foreach ($route['groups'] as $g) {
+                $cards = [];
+                foreach ($g['orders'] as $order) {
+                    $card = $this->presentCard($order, $tab, 'admin', $seq);
+                    $card['geo_group_key'] = (string) $order->getAttribute('sequence_geo_key');
+                    $card['group_key'] = (string) $order->getAttribute('sequence_group_key');
+                    $card['routed'] = (bool) $order->getAttribute('sequence_routed');
+                    $card['geo_label'] = $this->geoLabel($order);
+                    $cards[] = $card;
+                    $seq++;
+                }
+                $groups[] = [
+                    'key' => $g['group_key'],
+                    'name' => $g['name'],
+                    'sort_order' => 0,
+                    'count' => count($cards),
+                    'orders' => $cards,
+                ];
+                $presentKeys[$g['group_key']] = true;
+            }
+            // Empty geo shells so Managers can route orders back into origin areas.
+            foreach ($route['groups'] as $g) {
+                foreach ($g['orders'] as $order) {
+                    $geoKey = (string) $order->getAttribute('sequence_geo_key');
+                    if ($geoKey === '' || isset($presentKeys[$geoKey])) {
+                        continue;
+                    }
+                    $groups[] = [
+                        'key' => $geoKey,
+                        'name' => $this->geoLabel($order),
+                        'sort_order' => 0,
+                        'count' => 0,
+                        'orders' => [],
+                    ];
+                    $presentKeys[$geoKey] = true;
+                }
+            }
+            $count = count($route['flat_order_ids']);
+            $total += $count;
+            $lanes[] = [
+                'driver_user_id' => (int) $driver->id,
+                'driver_name' => $driver->localizedName(),
+                'count' => $count,
+                'revision' => $route['revision'],
+                'undo_available' => $canMutate && $route['undo_available'],
+                'groups' => $groups,
+            ];
+        }
+
+        usort($lanes, fn ($a, $b) => strcmp((string) $a['driver_name'], (string) $b['driver_name']));
+
+        $unassignedQuery = $this->adminQueryForTab($tab, [])->whereNull($driverColumn);
+        $unassignedOrders = (clone $unassignedQuery)
+            ->with(['customer', 'address.zone', 'zone', 'pickupDriver', 'deliveryDriver', 'invoice'])
+            ->orderBy('id')
+            ->limit(200)
+            ->get();
+        $unassignedGroups = $this->groupByArea($unassignedOrders, $tab, role: 'admin');
+        $unassignedCount = (clone $unassignedQuery)->count();
+
+        return [
+            'tab' => $tab,
+            'tabs' => $this->tabMeta(null),
+            'groups' => [],
+            'total' => $total + $unassignedCount,
+            'role' => 'admin',
+            'sortable' => $canMutate,
+            'sequencing_mode' => true,
+            'can_open_sequencing' => $canMutate,
+            'can_mutate_sequence' => $canMutate,
+            'list_type' => $listType,
+            'apply_url' => route('gh.orders.sequence.apply'),
+            'undo_url' => route('gh.orders.sequence.undo'),
+            'reorder_url' => null,
+            'reorder_driver_user_id' => null,
+            'driver_lanes' => $lanes,
+            'unassigned' => [
+                'count' => $unassignedCount,
+                'groups' => $unassignedGroups,
+            ],
+            'pager' => [
+                'page' => 1,
+                'per_page' => max(1, $total + $unassignedCount),
+                'total' => $total + $unassignedCount,
+                'last_page' => 1,
+                'from' => ($total + $unassignedCount) > 0 ? 1 : 0,
+                'to' => $total + $unassignedCount,
+            ],
+        ];
+    }
+
+    private function geoLabel(GhOrder $order): string
+    {
+        $zone = $order->zone ?? $order->address?->zone;
+
+        return $zone !== null ? $zone->localizedName() : __('gh.board.unassigned_area');
     }
 
     /**
@@ -150,53 +431,96 @@ final class GhOrderBoardService
         $perPage = self::DRIVER_PER_PAGE;
         $with = ['customer', 'address.zone', 'zone', 'pickupDriver', 'deliveryDriver', 'invoice'];
 
-        if ($tab === GhOrderBoardTab::ACTIONS) {
-            // driverActionsOrders returns Support\Collection — wrap so loadMissing works.
-            $all = $this->driverActionsOrders($driver);
-            (new EloquentCollection($all->all()))->loadMissing($with);
-            $total = $all->count();
+        // GH-04: Action is administrator-only — never serve that dataset to drivers.
+        abort_if(GhOrderBoardTab::isAdminOnly($tab), 403);
+
+        if (in_array($tab, [GhOrderBoardTab::PICKUP, GhOrderBoardTab::DELIVERY], true)) {
+            $listType = $tab === GhOrderBoardTab::DELIVERY
+                ? GhDriverWorkspaceService::LIST_DELIVERY
+                : GhDriverWorkspaceService::LIST_PICKUP;
+            $route = $this->sequences->effectiveRoute($driver, $listType);
+            $flatOrders = collect();
+            foreach ($route['groups'] as $g) {
+                foreach ($g['orders'] as $order) {
+                    $flatOrders->push($order);
+                }
+            }
+            $total = $flatOrders->count();
             $pager = $this->pagerMeta($page, $perPage, $total);
-            $orders = $all->slice(($pager['page'] - 1) * $perPage, $perPage)->values();
-        } else {
-            $query = match ($tab) {
-                GhOrderBoardTab::ALL_ORDERS => $this->driverAllOrdersQuery($driver),
-                GhOrderBoardTab::LATER => $this->driverLaterQuery($driver),
-                GhOrderBoardTab::PICKUP => $this->workspace->actionablePickupsQuery($driver),
-                GhOrderBoardTab::WORKING => $this->driverWorkingQuery($driver),
-                GhOrderBoardTab::DELIVERY => $this->workspace->actionableDeliveriesQuery($driver),
-                GhOrderBoardTab::COMPLETE => $this->driverCompleteQuery($driver),
-                default => $this->driverAllOrdersQuery($driver),
-            };
-            $total = (clone $query)->count();
-            $pager = $this->pagerMeta($page, $perPage, $total);
-            $orders = (clone $query)->with($with)->forPage($pager['page'], $perPage)->get();
+            $slice = $flatOrders->slice(($pager['page'] - 1) * $perPage, $perPage)->values();
+
+            // Rebuild groups from the page slice while keeping route group keys.
+            $groups = [];
+            $seq = (($pager['page'] - 1) * $perPage) + 1;
+            $bucket = [];
+            foreach ($slice as $order) {
+                $key = (string) ($order->getAttribute('sequence_group_key') ?: $this->sequences->geographicGroupKey($order));
+                $bucket[$key] ??= [
+                    'key' => $key,
+                    'name' => $order->zone?->localizedName()
+                        ?? $order->address?->zone?->localizedName()
+                        ?? __('gh.board.unassigned_area'),
+                    'sort_order' => 0,
+                    'orders' => [],
+                ];
+                // Prefer group name from full route when available.
+                foreach ($route['groups'] as $rg) {
+                    if ($rg['group_key'] === $key) {
+                        $bucket[$key]['name'] = $rg['name'];
+                        break;
+                    }
+                }
+                $card = $this->presentCard($order, $tab, 'driver', $seq, $driver);
+                $card['geo_label'] = $this->geoLabel($order);
+                $card['routed'] = (bool) $order->getAttribute('sequence_routed');
+                $bucket[$key]['orders'][] = $card;
+                $seq++;
+            }
+            foreach ($bucket as $b) {
+                $groups[] = [
+                    'key' => $b['key'],
+                    'name' => $b['name'],
+                    'sort_order' => $b['sort_order'],
+                    'count' => count($b['orders']),
+                    'orders' => $b['orders'],
+                ];
+            }
+
+            return [
+                'tab' => $tab,
+                'tabs' => $this->tabMeta($driver),
+                'groups' => $groups,
+                'total' => $total,
+                'role' => 'driver',
+                'sortable' => false,
+                'sequencing_mode' => false,
+                'reorder_url' => null,
+                'read_only' => false,
+                'pager' => $pager,
+            ];
         }
 
-        // Reorder UI only when the full actionable list fits on one page — otherwise
-        // a page-local drag would corrupt the global sequence (documented limitation).
-        $sortable = in_array($tab, [GhOrderBoardTab::PICKUP, GhOrderBoardTab::DELIVERY], true)
-            && $pager['last_page'] === 1;
-        $reorderUrl = match ($tab) {
-            GhOrderBoardTab::PICKUP => route('gh.driver.reorder-pickups'),
-            GhOrderBoardTab::DELIVERY => route('gh.driver.reorder-deliveries'),
-            default => null,
+        $query = match ($tab) {
+            GhOrderBoardTab::DAILY_MOVEMENT => $this->driverDailyMovementQuery($driver),
+            GhOrderBoardTab::LATER => $this->driverLaterQuery($driver),
+            GhOrderBoardTab::WORKING => $this->driverWorkingQuery($driver),
+            GhOrderBoardTab::COMPLETE => $this->driverCompleteQuery($driver),
+            default => $this->driverDailyMovementQuery($driver),
         };
+        $total = (clone $query)->count();
+        $pager = $this->pagerMeta($page, $perPage, $total);
+        $orders = (clone $query)->with($with)->forPage($pager['page'], $perPage)->get();
 
+        // GH-03/09: drivers follow the administrator-defined sequence — no Sortable UI.
         return [
             'tab' => $tab,
             'tabs' => $this->tabMeta($driver),
-            // Preserve query order (includes gh_driver_list_positions) for pickup/delivery.
-            'groups' => $this->groupByArea(
-                $orders,
-                $tab,
-                role: 'driver',
-                preserveInputOrder: in_array($tab, [GhOrderBoardTab::PICKUP, GhOrderBoardTab::DELIVERY], true),
-                viewer: $driver,
-            ),
+            'groups' => $this->groupByArea($orders, $tab, role: 'driver', viewer: $driver),
             'total' => $total,
             'role' => 'driver',
-            'sortable' => $sortable,
-            'reorder_url' => $reorderUrl,
+            'sortable' => false,
+            'sequencing_mode' => false,
+            'reorder_url' => null,
             'read_only' => $tab === GhOrderBoardTab::WORKING || $tab === GhOrderBoardTab::COMPLETE || $tab === GhOrderBoardTab::LATER,
             'pager' => $pager,
         ];
@@ -220,6 +544,48 @@ final class GhOrderBoardService
             'from' => $from,
             'to' => $to,
         ];
+    }
+
+    /**
+     * GH-10 Board Card Stack: cluster cards by customer_id preserving relative order.
+     * First-seen customer order follows the existing zone/list sequence.
+     *
+     * @param  list<array<string, mixed>>  $cards
+     * @return list<array{type: string, customer_id?: int, customer_name?: string, cards: list<array<string, mixed>>}>
+     */
+    public static function customerStackUnits(array $cards): array
+    {
+        $buckets = [];
+        $order = [];
+        foreach ($cards as $card) {
+            $cid = (int) ($card['customer_id'] ?? 0);
+            if (! array_key_exists($cid, $buckets)) {
+                $order[] = $cid;
+                $buckets[$cid] = [];
+            }
+            $buckets[$cid][] = $card;
+        }
+
+        $units = [];
+        foreach ($order as $cid) {
+            $group = $buckets[$cid];
+            if (count($group) === 1) {
+                $units[] = [
+                    'type' => 'single',
+                    'cards' => $group,
+                ];
+
+                continue;
+            }
+            $units[] = [
+                'type' => 'stack',
+                'customer_id' => $cid,
+                'customer_name' => (string) ($group[0]['customer_name'] ?? '—'),
+                'cards' => $group,
+            ];
+        }
+
+        return $units;
     }
 
     /**
@@ -294,9 +660,7 @@ final class GhOrderBoardService
         ?User $viewer = null,
     ): array {
         $addr = $order->address;
-        $addressLine = collect([$addr?->building, $addr?->street, $addr?->area, $addr?->city])
-            ->filter()
-            ->implode(', ');
+        $addressLine = $addr?->fullAddressText() ?? '';
         if ($addressLine === '') {
             $addressLine = (string) ($addr?->label ?? '—');
         }
@@ -413,6 +777,7 @@ final class GhOrderBoardService
             'delivery_transition_label' => $deliveryTransition === null
                 ? null
                 : __('gh.board.delivery_transition.'.$deliveryTransition),
+            'customer_id' => (int) ($order->customer_id ?? 0),
             'customer_name' => $order->customer?->localizedName() ?? '—',
             'customer_phone' => $order->customer?->phone,
             'address_line' => $addressLine,
@@ -467,18 +832,14 @@ final class GhOrderBoardService
     private function sortInstant(GhOrder $order, string $tab): int
     {
         $at = match ($tab) {
-            GhOrderBoardTab::ALL_ORDERS => $order->created_at
-                ? Carbon::parse($order->created_at, 'UTC')
-                : null,
+            GhOrderBoardTab::DAILY_MOVEMENT => $order->pickup_starts_at
+                ?? $order->scheduled_delivery_at
+                ?? $order->picked_up_at
+                ?? $order->delivered_at,
             GhOrderBoardTab::DELIVERY => $order->scheduled_delivery_at ?? $order->invoice_issued_at ?? $order->pickup_starts_at,
             GhOrderBoardTab::COMPLETE => $order->delivered_at ?? $order->scheduled_delivery_at ?? $order->pickup_starts_at,
             default => $order->pickup_starts_at,
         };
-
-        // ALL_ORDERS uses DESC; invert timestamp so existing ASC sorter still works for other tabs.
-        if ($tab === GhOrderBoardTab::ALL_ORDERS) {
-            return -1 * ($at?->getTimestamp() ?? 0);
-        }
 
         return $at?->getTimestamp() ?? PHP_INT_MAX;
     }
@@ -492,17 +853,38 @@ final class GhOrderBoardService
         $q = GhOrder::query()->where('status', '!=', GhOrderStatus::CANCELLED);
 
         $q = match ($tab) {
-            GhOrderBoardTab::ALL_ORDERS => $q->orderByDesc('created_at')->orderByDesc('id'),
+            GhOrderBoardTab::DAILY_MOVEMENT => $this->applyDailyMovementFilter($q)
+                ->orderBy('pickup_starts_at')
+                ->orderBy('id'),
             GhOrderBoardTab::LATER => $q->where('status', GhOrderStatus::LATER)->orderBy('pickup_starts_at'),
             GhOrderBoardTab::PICKUP => $q->where('status', GhOrderStatus::PICKUP)->orderBy('pickup_starts_at'),
             GhOrderBoardTab::WORKING => $q->where('status', GhOrderStatus::WORKING)->orderByDesc('picked_up_at'),
             GhOrderBoardTab::DELIVERY => $q->where('status', GhOrderStatus::DELIVERY)->orderByDesc('scheduled_delivery_at'),
             GhOrderBoardTab::COMPLETE => $q->where('status', GhOrderStatus::COMPLETED)->orderByDesc('delivered_at'),
             GhOrderBoardTab::ACTIONS => $this->applyAdminActionsFilter($q)->orderBy('pickup_starts_at'),
-            default => $q->orderByDesc('created_at')->orderByDesc('id'),
+            default => $this->applyDailyMovementFilter($q)->orderBy('pickup_starts_at')->orderBy('id'),
         };
 
         return $this->applySharedFilters($q, $filters);
+    }
+
+    /**
+     * GH-04 Daily Movement: Dubai calendar day overlaps any operational timestamp.
+     * Uses pickup/delivery schedule and actual pickup/delivery activity — not created_at.
+     *
+     * @param  Builder<GhOrder>  $q
+     * @return Builder<GhOrder>
+     */
+    private function applyDailyMovementFilter(Builder $q): Builder
+    {
+        [$startUtc, $endUtc] = $this->eligibility->businessDayUtcBounds();
+
+        return $q->where(function (Builder $day) use ($startUtc, $endUtc) {
+            $day->whereBetween('pickup_starts_at', [$startUtc, $endUtc])
+                ->orWhereBetween('scheduled_delivery_at', [$startUtc, $endUtc])
+                ->orWhereBetween('picked_up_at', [$startUtc, $endUtc])
+                ->orWhereBetween('delivered_at', [$startUtc, $endUtc]);
+        });
     }
 
     /**
@@ -533,6 +915,11 @@ final class GhOrderBoardService
         $pickupDriverId = (int) ($filters['pickup_driver_id'] ?? 0);
         if ($pickupDriverId > 0) {
             $q->where('pickup_driver_id', $pickupDriverId);
+        }
+
+        $deliveryDriverId = (int) ($filters['delivery_driver_id'] ?? 0);
+        if ($deliveryDriverId > 0) {
+            $q->where('delivery_driver_id', $deliveryDriverId);
         }
 
         $status = (string) ($filters['status'] ?? '');
@@ -580,16 +967,18 @@ final class GhOrderBoardService
     }
 
     /** @return Builder<GhOrder> */
-    private function driverAllOrdersQuery(User $driver): Builder
+    private function driverDailyMovementQuery(User $driver): Builder
     {
-        return GhOrder::query()
-            ->where('status', '!=', GhOrderStatus::CANCELLED)
-            ->where(function (Builder $q) use ($driver) {
-                $q->where('pickup_driver_id', $driver->id)
-                    ->orWhere('delivery_driver_id', $driver->id);
-            })
-            ->orderByDesc('created_at')
-            ->orderByDesc('id');
+        return $this->applyDailyMovementFilter(
+            GhOrder::query()
+                ->where('status', '!=', GhOrderStatus::CANCELLED)
+                ->where(function (Builder $q) use ($driver) {
+                    $q->where('pickup_driver_id', $driver->id)
+                        ->orWhere('delivery_driver_id', $driver->id);
+                })
+        )
+            ->orderBy('pickup_starts_at')
+            ->orderBy('id');
     }
 
     /**
@@ -657,26 +1046,6 @@ final class GhOrderBoardService
                     ->orWhere('delivery_driver_id', $uid);
             })
             ->orderByDesc('delivered_at');
-    }
-
-    /**
-     * @return Collection<int, GhOrder>
-     */
-    private function driverActionsOrders(User $driver): Collection
-    {
-        $failed = $this->movements->failedFollowupsForDriver($driver, 50)
-            ->map(fn ($m) => $m->order)
-            ->filter();
-
-        $overdue = $this->workspace->actionablePickupsQuery($driver)
-            ->with(['customer', 'address.zone', 'zone', 'pickupDriver', 'deliveryDriver', 'invoice'])
-            ->get()
-            ->filter(function (GhOrder $order) {
-                return $order->status === GhOrderStatus::PICKUP
-                    && ($order->pickup_ends_at?->isPast() || $order->pickup_starts_at?->isPast());
-            });
-
-        return $failed->concat($overdue)->unique('id')->values();
     }
 
     private function mapsUrl(string $addressLine, mixed $lat, mixed $lng): ?string

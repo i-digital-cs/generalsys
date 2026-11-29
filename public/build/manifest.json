@@ -8,7 +8,7 @@
     "src": "node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff2"
   },
   "resources/js/app.js": {
-    "file": "assets/app-Dq37mfAw.js",
+    "file": "assets/app-CkW4U7_2.js",
     "name": "app",
     "src": "resources/js/app.js",
     "isEntry": true
@@ -20,9 +20,21 @@
     "isEntry": true
   },
   "resources/js/pages/employee-form.js": {
-    "file": "assets/employee-form-C6nZ6dGh.js",
+    "file": "assets/employee-form-YWvJKqKM.js",
     "name": "employee-form",
     "src": "resources/js/pages/employee-form.js",
+    "isEntry": true
+  },
+  "resources/js/pages/gh-customer-selector.js": {
+    "file": "assets/gh-customer-selector-DLXPt__I.js",
+    "name": "gh-customer-selector",
+    "src": "resources/js/pages/gh-customer-selector.js",
+    "isEntry": true
+  },
+  "resources/js/pages/gh-order-addresses.js": {
+    "file": "assets/gh-order-addresses-B_qBCaof.js",
+    "name": "gh-order-addresses",
+    "src": "resources/js/pages/gh-order-addresses.js",
     "isEntry": true
   },
   "resources/js/pages/login.js": {
@@ -38,12 +50,12 @@
     "isEntry": true
   },
   "resources/scss/app.rtl.scss": {
-    "file": "assets/app-Dil4WL48.css",
+    "file": "assets/app-IpnIYHjg.css",
     "src": "resources/scss/app.rtl.scss",
     "isEntry": true
   },
   "resources/scss/app.scss": {
-    "file": "assets/app-jKYuevIH.css",
+    "file": "assets/app-C-8RbmhW.css",
     "src": "resources/scss/app.scss",
     "isEntry": true
   }

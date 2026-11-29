@@ -201,13 +201,16 @@ class PostSaveRedirectTest extends TestCase
         $this->assertDatabaseHas('gross_items', ['id' => $item->id, 'name' => 'After']);
     }
 
-    public function test_driver_reorder_json_contract_unchanged(): void
+    public function test_driver_reorder_json_is_forbidden(): void
     {
         $driver = User::factory()->driver()->create();
 
         $this->actingAs($driver)
-            ->postJson(route('gh.driver.reorder-pickups'), ['order_ids' => []])
-            ->assertStatus(422);
+            ->postJson(route('gh.driver.reorder-pickups'), [
+                'driver_user_id' => $driver->id,
+                'order_ids' => [1],
+            ])
+            ->assertForbidden();
     }
 
     public function test_team_leader_evaluation_save_redirects_to_list(): void

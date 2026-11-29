@@ -30,9 +30,17 @@ class OrderBoardV2Test extends TestCase
                 'updated_at' => now(),
             ]);
         }
+        if (! DB::table('gh_ops_global_revisions')->where('id', 1)->exists()) {
+            DB::table('gh_ops_global_revisions')->insert([
+                'id' => 1,
+                'revision' => 0,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
     }
 
-    public function test_admin_board_shows_six_tabs_and_area_groups(): void
+    public function test_admin_board_shows_seven_tabs_and_area_groups(): void
     {
         $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
@@ -49,6 +57,7 @@ class OrderBoardV2Test extends TestCase
             ->assertOk()
             ->assertSee(__('gh.board.tabs.later'), false)
             ->assertSee(__('gh.board.tabs.actions'), false)
+            ->assertSee(__('gh.board.tabs.daily'), false)
             ->assertSee(__('gh.board.tabs.pickup'), false)
             ->assertSee(__('gh.board.tabs.working'), false)
             ->assertSee(__('gh.board.tabs.delivery'), false)
@@ -56,6 +65,9 @@ class OrderBoardV2Test extends TestCase
             ->assertSee('GH-ORD-000001', false)
             ->assertDontSee('GH-ORD-000004', false)
             ->getContent();
+
+        $tabKeys = collect(app(GhOrderBoardService::class)->boardForAdmin(['tab' => 'pickup'])['tabs'])->pluck('key')->all();
+        $this->assertSame(GhOrderBoardTab::ALL, $tabKeys);
 
         $this->assertStringContainsString('gh-order-card', $html);
         $this->assertStringContainsString('gh-board-area', $html);
@@ -252,8 +264,9 @@ class OrderBoardV2Test extends TestCase
         $this->assertSame(1, preg_match_all('/gh-uae-badge--board/', $en));
     }
 
-    public function test_driver_sortable_binds_to_area_list_and_reorder_persists_on_board(): void
+    public function test_admin_sortable_binds_when_driver_filtered_and_driver_cannot_reorder(): void
     {
+        $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
         $zone = GhZone::factory()->create(['name_en' => 'Reorder Zone', 'sort_order' => 1]);
         $a = $this->makeOrder($zone, $driver, GhOrderStatus::PICKUP, 'GH-ORD-SORT01');
@@ -272,26 +285,55 @@ class OrderBoardV2Test extends TestCase
             'pickup_ends_at' => Carbon::now('UTC')->addHours(5),
         ])->save();
 
-        $html = $this->actingAs($driver)
+        $driverHtml = $this->actingAs($driver)
             ->get(route('gh.driver.dashboard', ['tab' => 'pickup']))
             ->assertOk()
             ->getContent();
+        $this->assertStringNotContainsString('data-gh-board-sort-root', $driverHtml);
+        $this->assertStringNotContainsString('data-sort-handle', $driverHtml);
 
-        $this->assertStringContainsString('data-gh-board-sort-root', $html);
+        $adminHtml = $this->actingAs($manager)
+            ->get(route('gh.orders.index', [
+                'tab' => 'daily',
+                'mode' => 'sequence',
+                'sequence_driver_user_id' => $driver->id,
+            ]))
+            ->assertOk()
+            ->assertSee(__('gh.board.sequence_mode_hint_v2'), false)
+            ->getContent();
+        $this->assertStringContainsString('data-gh-sequence-root', $adminHtml);
+        $this->assertStringContainsString('data-gh-global-mixed', $adminHtml);
+        $this->assertStringContainsString('data-apply-url="'.e(route('gh.orders.sequence.apply')).'"', $adminHtml);
+        $this->assertStringContainsString('data-undo-url="'.e(route('gh.orders.sequence.undo')).'"', $adminHtml);
         $this->assertMatchesRegularExpression(
             '/gh-board-area-list"[^>]*data-gh-sortable/',
-            $html
+            $adminHtml
         );
-        $this->assertStringContainsString('data-sort-item', $html);
-        $this->assertStringContainsString('data-sort-handle', $html);
+        $this->assertStringContainsString('data-sort-item', $adminHtml);
+        $this->assertStringContainsString('data-sort-handle', $adminHtml);
+
+        $groupKey = 'z'.$zone->id;
+        $applyPayload = [
+            'expected_revision' => 0,
+            'filter_driver_user_id' => $driver->id,
+            'groups' => [[
+                'group_key' => $groupKey,
+                'tasks' => [
+                    ['order_id' => $c->id, 'task_type' => 'PICKUP'],
+                    ['order_id' => $a->id, 'task_type' => 'PICKUP'],
+                    ['order_id' => $b->id, 'task_type' => 'PICKUP'],
+                ],
+            ]],
+        ];
 
         $this->actingAs($driver)
-            ->postJson(route('gh.driver.reorder-pickups'), [
-                'order_ids' => [$c->id, $a->id, $b->id],
-                'previous_order_ids' => [$a->id, $b->id, $c->id],
-            ])
+            ->postJson(route('gh.orders.sequence.apply'), $applyPayload)
+            ->assertForbidden();
+
+        $this->actingAs($manager)
+            ->postJson(route('gh.orders.sequence.apply'), $applyPayload)
             ->assertOk()
-            ->assertJson(['ok' => true]);
+            ->assertJsonPath('ok', true);
 
         $board = app(GhOrderBoardService::class)->boardForDriver($driver, GhOrderBoardTab::PICKUP, 1);
         $ids = collect($board['groups'])->flatMap(fn ($g) => collect($g['orders'])->pluck('id'))->all();

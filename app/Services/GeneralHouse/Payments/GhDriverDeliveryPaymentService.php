@@ -31,6 +31,7 @@ class GhDriverDeliveryPaymentService
      * @param  array{
      *   payment_method?: string|null,
      *   cash_collected_amount?: string|float|int|null,
+     *   expected_remaining_due?: string|float|int|null,
      *   idempotency_key?: string|null,
      *   notes?: string|null,
      *   occurred_at?: string|null,
@@ -65,6 +66,7 @@ class GhDriverDeliveryPaymentService
             $balance = $this->balances->forInvoice($invoice);
             $remaining = $balance['remaining_due'];
             $hasIssuedUnpaid = GhMoney::cmp($remaining, '0') > 0;
+            $this->assertExpectedRemainingDue($data, $remaining);
         }
 
         // Already paid / no method chosen and nothing due → skip.
@@ -160,5 +162,27 @@ class GhDriverDeliveryPaymentService
     public function stableKey(GhInvoice $invoice): string
     {
         return 'gh-driver-delivery-pay-'.$invoice->id;
+    }
+
+    /**
+     * When the client reviewed a balance (quick modal / full page), refuse confirm if
+     * the locked remaining_due no longer matches — prevents silent ONLINE amount drift.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function assertExpectedRemainingDue(array $data, string $remaining): void
+    {
+        if (! array_key_exists('expected_remaining_due', $data) || $data['expected_remaining_due'] === null || $data['expected_remaining_due'] === '') {
+            return;
+        }
+
+        $expected = GhMoney::of($data['expected_remaining_due']);
+        if (GhMoney::cmp($expected, $remaining) !== 0) {
+            throw ValidationException::withMessages([
+                'expected_remaining_due' => [__('gh.errors.expected_remaining_due_stale', [
+                    'remaining' => $remaining,
+                ])],
+            ]);
+        }
     }
 }

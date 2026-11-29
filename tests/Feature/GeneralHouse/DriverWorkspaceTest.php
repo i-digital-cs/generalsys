@@ -239,11 +239,14 @@ class DriverWorkspaceTest extends TestCase
                 'delivery_driver_id' => $delivery->id,
             ]);
 
-            foreach (['all', 'later', 'actions', 'pickup', 'working', 'delivery', 'complete'] as $tab) {
+            foreach (['daily', 'all', 'later', 'pickup', 'working', 'delivery', 'complete'] as $tab) {
                 $this->actingAs($pickup)
                     ->get(route('gh.driver.dashboard', ['tab' => $tab]))
                     ->assertOk();
             }
+            $this->actingAs($pickup)
+                ->get(route('gh.driver.dashboard', ['tab' => 'actions']))
+                ->assertForbidden();
         } finally {
             Model::preventLazyLoading(false);
         }
@@ -290,8 +293,9 @@ class DriverWorkspaceTest extends TestCase
             ->assertSee($far->reference, false);
     }
 
-    public function test_driver_reorder_persists_and_dashboard_honours_positions(): void
+    public function test_manager_reorder_persists_and_driver_dashboard_honours_positions(): void
     {
+        $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
         $first = $this->makeOrder(['status' => GhOrderStatus::PICKUP, 'pickup_driver_id' => $driver->id] + $this->windowIn(1));
         $second = $this->makeOrder(['status' => GhOrderStatus::PICKUP, 'pickup_driver_id' => $driver->id] + $this->windowIn(2));
@@ -299,8 +303,11 @@ class DriverWorkspaceTest extends TestCase
 
         $this->assertSame([$first->id, $second->id], $service->dashboard($driver)['actionable_pickups']->pluck('id')->all());
 
-        $this->actingAs($driver)
-            ->postJson(route('gh.driver.reorder-pickups'), ['order_ids' => [$second->id, $first->id]])
+        $this->actingAs($manager)
+            ->postJson(route('gh.driver.reorder-pickups'), [
+                'driver_user_id' => $driver->id,
+                'order_ids' => [$second->id, $first->id],
+            ])
             ->assertOk()
             ->assertJson(['ok' => true]);
 
@@ -309,8 +316,9 @@ class DriverWorkspaceTest extends TestCase
         $this->assertDatabaseHas('gh_driver_list_positions', ['driver_user_id' => $driver->id, 'list_type' => 'PICKUP', 'order_id' => $first->id, 'position' => 1]);
     }
 
-    public function test_driver_cannot_reorder_other_drivers_or_non_actionable_orders(): void
+    public function test_driver_cannot_reorder_and_manager_cannot_cross_assign(): void
     {
+        $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
         $other = User::factory()->driver()->create();
         $mine = $this->makeOrder(['status' => GhOrderStatus::PICKUP, 'pickup_driver_id' => $driver->id] + $this->windowIn(1));
@@ -318,17 +326,29 @@ class DriverWorkspaceTest extends TestCase
         $notYet = $this->makeOrder(['status' => GhOrderStatus::LATER, 'pickup_driver_id' => $driver->id] + $this->windowIn(48));
 
         $this->actingAs($driver)
-            ->postJson(route('gh.driver.reorder-pickups'), ['order_ids' => [$mine->id, $theirs->id]])
+            ->postJson(route('gh.driver.reorder-pickups'), [
+                'driver_user_id' => $driver->id,
+                'order_ids' => [$mine->id],
+            ])
             ->assertForbidden();
         $this->actingAs($driver)
-            ->postJson(route('gh.driver.reorder-deliveries'), ['order_ids' => [$mine->id]])
+            ->postJson(route('gh.driver.reorder-deliveries'), [
+                'driver_user_id' => $driver->id,
+                'order_ids' => [$mine->id],
+            ])
             ->assertForbidden();
-        $this->actingAs($driver)
-            ->postJson(route('gh.driver.reorder-pickups'), ['order_ids' => [$notYet->id]])
+        $this->actingAs($manager)
+            ->postJson(route('gh.driver.reorder-pickups'), [
+                'driver_user_id' => $driver->id,
+                'order_ids' => [$mine->id, $theirs->id],
+            ])
+            ->assertForbidden();
+        $this->actingAs($manager)
+            ->postJson(route('gh.driver.reorder-pickups'), [
+                'driver_user_id' => $driver->id,
+                'order_ids' => [$notYet->id],
+            ])
             ->assertUnprocessable();
-        $this->actingAs(User::factory()->manager()->create())
-            ->postJson(route('gh.driver.reorder-pickups'), ['order_ids' => [$mine->id]])
-            ->assertForbidden();
 
         $this->assertDatabaseCount('gh_driver_list_positions', 0);
     }
@@ -409,11 +429,13 @@ class DriverWorkspaceTest extends TestCase
             ->assertSee($b2c->reference, false)
             ->assertSee($b2b->reference, false)
             ->assertSee('gh-order-card', false)
-            ->assertSee('data-gh-sortable', false)
-            ->assertSee('data-sort-handle', false);
+            ->assertDontSee('data-gh-sortable', false)
+            ->assertDontSee('data-sort-handle', false);
 
-        $this->actingAs($driver)
+        $manager = User::factory()->manager()->create();
+        $this->actingAs($manager)
             ->postJson(route('gh.driver.reorder-pickups'), [
+                'driver_user_id' => $driver->id,
                 'order_ids' => [$b2b->id, $b2c->id],
                 'previous_order_ids' => [$b2c->id, $b2b->id],
             ])
@@ -425,16 +447,21 @@ class DriverWorkspaceTest extends TestCase
 
     public function test_reorder_rejects_stale_previous_order_ids(): void
     {
+        $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
         $a = $this->makeOrder(['status' => GhOrderStatus::PICKUP, 'pickup_driver_id' => $driver->id] + $this->windowIn(1));
         $b = $this->makeOrder(['status' => GhOrderStatus::PICKUP, 'pickup_driver_id' => $driver->id] + $this->windowIn(2));
 
-        $this->actingAs($driver)
-            ->postJson(route('gh.driver.reorder-pickups'), ['order_ids' => [$b->id, $a->id]])
+        $this->actingAs($manager)
+            ->postJson(route('gh.driver.reorder-pickups'), [
+                'driver_user_id' => $driver->id,
+                'order_ids' => [$b->id, $a->id],
+            ])
             ->assertOk();
 
-        $this->actingAs($driver)
+        $this->actingAs($manager)
             ->postJson(route('gh.driver.reorder-pickups'), [
+                'driver_user_id' => $driver->id,
                 'order_ids' => [$a->id, $b->id],
                 'previous_order_ids' => [$a->id, $b->id],
             ])

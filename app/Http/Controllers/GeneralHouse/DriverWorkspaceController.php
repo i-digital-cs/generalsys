@@ -5,6 +5,7 @@ namespace App\Http\Controllers\GeneralHouse;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\GeneralHouse\ReorderGhDriverListRequest;
 use App\Models\GeneralHouse\GhOrder;
+use App\Models\User;
 use App\Services\GeneralHouse\Orders\GhDriverListOrderService;
 use App\Services\GeneralHouse\Orders\GhDriverMovementLogService;
 use App\Services\GeneralHouse\Orders\GhDriverWorkspaceService;
@@ -23,6 +24,7 @@ use App\Support\GeneralHouse\GhOrderBoardTab;
 use App\Support\GeneralHouse\GhOrderStatus;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\View\View;
 
 class DriverWorkspaceController extends Controller
@@ -45,6 +47,7 @@ class DriverWorkspaceController extends Controller
         abort_unless(GhOrderAccess::mayUseDriverWorkspace($user), 403);
 
         $tab = GhOrderBoardTab::normalize((string) $request->query('tab', GhOrderBoardTab::PICKUP));
+        abort_if(GhOrderBoardTab::isAdminOnly($tab), 403);
         $page = max(1, (int) $request->query('page', 1));
         $tz = (string) config('general_house.timezone', 'Asia/Dubai');
 
@@ -92,11 +95,114 @@ class DriverWorkspaceController extends Controller
         ]);
     }
 
+    /**
+     * GH-11 — read-only pickup context for driver quick-action modal.
+     */
+    public function pickupQuick(Request $request, GhOrder $order): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless(GhOrderAccess::mayUseDriverWorkspace($user), 403);
+        $this->workspace->assertCanOpenTask($user, $order, 'pickup');
+
+        if ($order->status === GhOrderStatus::LATER) {
+            $order = $this->states->reevaluatePrePickupStatus($order, $user);
+        }
+
+        $order->loadMissing(['customer']);
+        $displayTz = $this->eligibility->displayTimezone($order->timezone);
+        $canConfirm = GhOrderAccess::mayConfirmPickup($user, $order)
+            && $order->status === GhOrderStatus::PICKUP;
+
+        return response()->json([
+            'ok' => true,
+            'task_type' => 'pickup',
+            'order_id' => (int) $order->id,
+            'reference' => (string) $order->reference,
+            'customer_name' => $order->customer?->localizedName() ?? '—',
+            'status' => (string) $order->status,
+            'can_confirm' => $canConfirm,
+            'unavailable_notice' => $canConfirm
+                ? null
+                : $this->workspace->pickupUnavailableNotice($order, $displayTz),
+            'confirm_time_label' => Carbon::now($displayTz)->translatedFormat('Y-m-d H:i'),
+            'timezone' => $displayTz,
+            'confirm_url' => route('gh.orders.confirm-pickup', $order),
+            'detail_url' => route('gh.driver.pickup', $order),
+        ]);
+    }
+
+    /**
+     * GH-11 — read-only delivery context for driver quick-action modal.
+     * Payment UI only when an ISSUED invoice has remaining_due (confirmed payments only).
+     */
+    public function deliveryQuick(Request $request, GhOrder $order): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless(GhOrderAccess::mayUseDriverWorkspace($user), 403);
+        $this->workspace->assertCanOpenTask($user, $order, 'delivery');
+
+        $order->loadMissing(['customer', 'invoice']);
+        $displayTz = $this->eligibility->displayTimezone($order->timezone);
+        $canConfirm = GhOrderAccess::mayConfirmDelivery($user, $order)
+            && $order->status === GhOrderStatus::DELIVERY;
+
+        $paymentEnabled = GhLaunchConfig::driverDeliveryPaymentEnabled();
+        $showPaymentCollection = false;
+        $needsMethod = false;
+        $alreadyPaid = false;
+        $hasIssuedInvoice = false;
+        $remaining = null;
+        $pendingTotal = null;
+        $currency = 'AED';
+        $invoiceTotal = null;
+
+        if ($paymentEnabled && $order->invoice !== null && $order->invoice->isIssued()) {
+            $hasIssuedInvoice = true;
+            $ctx = $this->driverPayments->deliveryPaymentContext($order->invoice);
+            $balance = $this->balances->forInvoice($order->invoice);
+            $remaining = $ctx['remaining'];
+            $invoiceTotal = $ctx['invoice_total'];
+            $currency = $balance['currency'] ?: 'AED';
+            $pendingTotal = $balance['pending_total'];
+            $needsMethod = $ctx['needs_method'];
+            $alreadyPaid = ! $needsMethod;
+            // Quick modal: collect only when eligible unpaid issued invoice (confirmed funds SSOT).
+            $showPaymentCollection = $needsMethod;
+        }
+
+        return response()->json([
+            'ok' => true,
+            'task_type' => 'delivery',
+            'order_id' => (int) $order->id,
+            'reference' => (string) $order->reference,
+            'customer_name' => $order->customer?->localizedName() ?? '—',
+            'status' => (string) $order->status,
+            'can_confirm' => $canConfirm,
+            'unavailable_notice' => $canConfirm
+                ? null
+                : __('gh.driver.quick_unavailable', ['status' => __('gh.order_status.'.$order->status)]),
+            'confirm_time_label' => Carbon::now($displayTz)->translatedFormat('Y-m-d H:i'),
+            'timezone' => $displayTz,
+            'payment_enabled' => $paymentEnabled,
+            'has_issued_invoice' => $hasIssuedInvoice,
+            'show_payment_collection' => $showPaymentCollection,
+            'needs_method' => $needsMethod,
+            'already_paid' => $alreadyPaid,
+            'remaining_due' => $remaining,
+            'pending_total' => $pendingTotal,
+            'invoice_total' => $invoiceTotal,
+            'currency' => $currency,
+            'confirm_url' => route('gh.orders.confirm-delivery', $order),
+            'detail_url' => route('gh.driver.delivery', $order),
+        ]);
+    }
+
     public function reorderPickups(ReorderGhDriverListRequest $request): JsonResponse
     {
         $data = $request->validated();
+        $driver = User::query()->findOrFail((int) $data['driver_user_id']);
         $this->listOrder->reorder(
-            $request->user(),
+            $driver,
             GhDriverWorkspaceService::LIST_PICKUP,
             $data['order_ids'],
             $data['previous_order_ids'] ?? null,
@@ -108,8 +214,9 @@ class DriverWorkspaceController extends Controller
     public function reorderDeliveries(ReorderGhDriverListRequest $request): JsonResponse
     {
         $data = $request->validated();
+        $driver = User::query()->findOrFail((int) $data['driver_user_id']);
         $this->listOrder->reorder(
-            $request->user(),
+            $driver,
             GhDriverWorkspaceService::LIST_DELIVERY,
             $data['order_ids'],
             $data['previous_order_ids'] ?? null,

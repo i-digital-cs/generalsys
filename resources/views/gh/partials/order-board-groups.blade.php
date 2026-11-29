@@ -4,17 +4,27 @@
     /** @var bool $sortable */
     $sortable = $sortable ?? false;
     $role = $role ?? 'driver';
+    $reorderDriverUserId = isset($reorderDriverUserId) ? (int) $reorderDriverUserId : 0;
+    // GH-10 Board Card Stack — Daily Movement only (never sequencing / Sortable).
+    $enableCustomerStacks = (bool) ($enableCustomerStacks ?? false) && ! $sortable;
 @endphp
 
 @if (count($groups) === 0)
     <x-empty-state :title="__('gh.board.empty')" icon="bi-clipboard-check" :text="__('gh.board.empty_hint')" />
 @else
     {{--
-      V2.4.1: SortableJS must own a container whose *direct* children are [data-sort-item].
-      Area grouping nests cards, so each .gh-board-area-list is its own sortable scope
-      (no cross-area moves). Persistence sends the full board DOM order.
+      GH-03: SortableJS is manager-only when enabled.
+      GH-10 stacks are browse-only and never wrap Sortable items.
     --}}
-    <div class="gh-board-groups" @if ($sortable) data-gh-board-sort-root data-reorder-url="{{ $reorderUrl ?? '' }}" data-error-message="{{ __('gh.driver.reorder_failed') }}" @endif>
+    <div
+        class="gh-board-groups"
+        @if ($sortable)
+            data-gh-board-sort-root
+            data-reorder-url="{{ $reorderUrl ?? '' }}"
+            data-driver-user-id="{{ $reorderDriverUserId }}"
+            data-error-message="{{ __('gh.board.reorder_failed') }}"
+        @endif
+    >
         @foreach ($groups as $group)
             <section class="gh-board-area" data-area-key="{{ $group['key'] }}">
                 <header class="gh-board-area-head">
@@ -26,35 +36,60 @@
                     @if ($sortable)
                         data-gh-sortable
                         data-reorder-url="{{ $reorderUrl ?? '' }}"
-                        data-error-message="{{ __('gh.driver.reorder_failed') }}"
+                        data-error-message="{{ __('gh.board.reorder_failed') }}"
                     @endif
                 >
-                    @foreach ($group['orders'] as $card)
-                        <div class="gh-board-area-item"
-                             @if ($sortable) data-sort-item data-order-id="{{ $card['id'] }}" @endif>
-                            @if ($sortable)
-                                <div class="gh-board-sort-controls">
-                                    <button type="button" class="gh-board-sort-btn" data-sort-up
-                                            aria-label="{{ __('gh.driver.move_up') }}">
-                                        <i class="bi bi-chevron-up" aria-hidden="true"></i>
-                                    </button>
-                                    <span class="hp-driver-sort-handle" data-sort-handle role="button" tabindex="0"
-                                          title="{{ __('gh.driver.sort_handle') }}"
-                                          aria-label="{{ __('gh.driver.sort_handle') }}">
-                                        <i class="bi bi-grip-vertical" aria-hidden="true"></i>
-                                    </span>
-                                    <span class="gh-board-sort-pos num-ltr" data-sort-position>{{ $card['sequence'] }}</span>
-                                    <button type="button" class="gh-board-sort-btn" data-sort-down
-                                            aria-label="{{ __('gh.driver.move_down') }}">
-                                        <i class="bi bi-chevron-down" aria-hidden="true"></i>
-                                    </button>
+                    @if ($enableCustomerStacks)
+                        @foreach (\App\Services\GeneralHouse\Orders\GhOrderBoardService::customerStackUnits($group['orders']) as $unit)
+                            @if ($unit['type'] === 'stack')
+                                <div class="gh-board-area-item gh-board-area-item--stack">
+                                    <div class="gh-board-area-item__body min-w-0">
+                                        @include('gh.partials.order-card-stack', [
+                                            'cards' => $unit['cards'],
+                                            'role' => $role,
+                                            'customerId' => $unit['customer_id'] ?? 0,
+                                            'customerName' => $unit['customer_name'] ?? '—',
+                                        ])
+                                    </div>
                                 </div>
+                            @else
+                                @foreach ($unit['cards'] as $card)
+                                    <div class="gh-board-area-item">
+                                        <div class="gh-board-area-item__body min-w-0">
+                                            @include('gh.partials.order-card', ['card' => $card, 'role' => $role])
+                                        </div>
+                                    </div>
+                                @endforeach
                             @endif
-                            <div class="gh-board-area-item__body min-w-0">
-                                @include('gh.partials.order-card', ['card' => $card, 'role' => $role])
+                        @endforeach
+                    @else
+                        @foreach ($group['orders'] as $card)
+                            <div class="gh-board-area-item"
+                                 @if ($sortable) data-sort-item data-order-id="{{ $card['id'] }}" @endif>
+                                @if ($sortable)
+                                    <div class="gh-board-sort-controls">
+                                        <button type="button" class="gh-board-sort-btn" data-sort-up
+                                                aria-label="{{ __('gh.board.move_up') }}">
+                                            <i class="bi bi-chevron-up" aria-hidden="true"></i>
+                                        </button>
+                                        <span class="hp-driver-sort-handle" data-sort-handle role="button" tabindex="0"
+                                              title="{{ __('gh.board.sort_handle') }}"
+                                              aria-label="{{ __('gh.board.sort_handle') }}">
+                                            <i class="bi bi-grip-vertical" aria-hidden="true"></i>
+                                        </span>
+                                        <span class="gh-board-sort-pos num-ltr" data-sort-position>{{ $card['sequence'] }}</span>
+                                        <button type="button" class="gh-board-sort-btn" data-sort-down
+                                                aria-label="{{ __('gh.board.move_down') }}">
+                                            <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
+                                @endif
+                                <div class="gh-board-area-item__body min-w-0">
+                                    @include('gh.partials.order-card', ['card' => $card, 'role' => $role])
+                                </div>
                             </div>
-                        </div>
-                    @endforeach
+                        @endforeach
+                    @endif
                 </div>
             </section>
         @endforeach

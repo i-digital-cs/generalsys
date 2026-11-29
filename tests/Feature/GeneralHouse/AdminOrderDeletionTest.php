@@ -534,7 +534,7 @@ class AdminOrderDeletionTest extends TestCase
         $this->assertSame([], $workspace['upcoming_pickups']->pluck('id')->all());
 
         $board = app(GhOrderBoardService::class);
-        foreach ([GhOrderBoardTab::ALL_ORDERS, GhOrderBoardTab::LATER, GhOrderBoardTab::PICKUP] as $tab) {
+        foreach ([GhOrderBoardTab::DAILY_MOVEMENT, GhOrderBoardTab::LATER, GhOrderBoardTab::PICKUP] as $tab) {
             $ids = collect($board->boardForAdmin(['tab' => $tab, 'page' => 1])['groups'])
                 ->flatMap(fn ($g) => $g['orders'])->pluck('id')->all();
             $this->assertNotContains($later->id, $ids, $tab);

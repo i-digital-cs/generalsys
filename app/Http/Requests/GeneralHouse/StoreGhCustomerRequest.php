@@ -12,7 +12,7 @@ class StoreGhCustomerRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return GhCatalogAccess::mayManage($this->user());
+        return GhCatalogAccess::mayOperate($this->user());
     }
 
     /** @return array<string, mixed> */
@@ -22,7 +22,7 @@ class StoreGhCustomerRequest extends FormRequest
             'type' => ['required', Rule::in(GhCustomerType::ALL)],
             'name_ar' => ['required', 'string', 'max:150'],
             'name_en' => ['nullable', 'string', 'max:150'],
-            'phone' => ['nullable', 'string', 'max:40'],
+            'phone' => ['required', 'string', 'max:40'],
             'email' => ['nullable', 'email', 'max:190'],
             'billing_name' => ['nullable', 'string', 'max:190'],
             'billing_address' => ['nullable', 'string', 'max:500'],
@@ -30,6 +30,9 @@ class StoreGhCustomerRequest extends FormRequest
             'status' => ['required', Rule::in(GhCatalogStatus::ALL)],
             'notes' => ['nullable', 'string', 'max:5000'],
             'allow_duplicate_phone' => ['sometimes', 'boolean'],
+            // Primary address on create (existing gh_customer_addresses columns — no migration).
+            'zone_id' => ['required', 'integer', 'exists:gh_zones,id'],
+            'full_address' => ['required', 'string', 'max:500'],
         ];
     }
 
@@ -40,5 +43,16 @@ class StoreGhCustomerRequest extends FormRequest
                 'allow_duplicate_phone' => $this->boolean('allow_duplicate_phone'),
             ]);
         }
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return [
+            'name_ar.required' => __('gh.errors.customer_name_required'),
+            'phone.required' => __('gh.errors.customer_phone_required'),
+            'zone_id.required' => __('gh.errors.customer_zone_required'),
+            'full_address.required' => __('gh.errors.customer_full_address_required'),
+        ];
     }
 }

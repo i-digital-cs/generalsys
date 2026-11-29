@@ -9,7 +9,7 @@ class UpdateGhCustomerAddressRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return GhCatalogAccess::mayManage($this->user());
+        return GhCatalogAccess::mayOperate($this->user());
     }
 
     /** @return array<string, mixed> */
@@ -18,12 +18,7 @@ class UpdateGhCustomerAddressRequest extends FormRequest
         return [
             'zone_id' => ['required', 'integer', 'exists:gh_zones,id'],
             'label' => ['required', 'string', 'max:80'],
-            'building' => ['nullable', 'string', 'max:120'],
-            'street' => ['nullable', 'string', 'max:190'],
-            'area' => ['nullable', 'string', 'max:120'],
-            'directions' => ['nullable', 'string', 'max:500'],
-            'latitude' => ['nullable', 'numeric', 'between:-90,90'],
-            'longitude' => ['nullable', 'numeric', 'between:-180,180'],
+            'full_address' => ['required', 'string', 'max:500'],
             'is_default' => ['nullable', 'boolean'],
         ];
     }
@@ -33,5 +28,14 @@ class UpdateGhCustomerAddressRequest extends FormRequest
         if ($this->has('is_default')) {
             $this->merge(['is_default' => $this->boolean('is_default')]);
         }
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        return [
+            'full_address.required' => __('gh.errors.customer_full_address_required'),
+            'zone_id.required' => __('gh.errors.customer_zone_required'),
+        ];
     }
 }

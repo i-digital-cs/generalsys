@@ -6,6 +6,7 @@ use App\Models\GeneralHouse\GhB2bContract;
 use App\Models\GeneralHouse\GhB2bContractOffering;
 use App\Models\GeneralHouse\GhCustomer;
 use App\Models\GeneralHouse\GhCustomerAddress;
+use App\Models\GeneralHouse\GhGeoArea;
 use App\Models\GeneralHouse\GhProductOffering;
 use App\Models\GeneralHouse\GhZone;
 use App\Models\User;
@@ -27,6 +28,7 @@ class CustomersZonesContractsTest extends TestCase
     public function test_manager_can_crud_b2c_and_b2b_customers(): void
     {
         $manager = User::factory()->manager()->create();
+        $zone = GhZone::factory()->create(['status' => GhCatalogStatus::ACTIVE]);
 
         $this->actingAs($manager)->post(route('gh.customers.store'), [
             'type' => GhCustomerType::B2C,
@@ -34,6 +36,8 @@ class CustomersZonesContractsTest extends TestCase
             'name_en' => 'Guest',
             'phone' => '0500000001',
             'status' => GhCatalogStatus::ACTIVE,
+            'zone_id' => $zone->id,
+            'full_address' => 'Street one',
         ])->assertRedirect(route('gh.customers.index'));
 
         $b2c = GhCustomer::query()->where('type', GhCustomerType::B2C)->firstOrFail();
@@ -42,8 +46,11 @@ class CustomersZonesContractsTest extends TestCase
             'type' => GhCustomerType::B2B,
             'name_ar' => 'شركة',
             'name_en' => 'Corp',
+            'phone' => '0500000002',
             'tax_registration_number' => 'TRN1',
             'status' => GhCatalogStatus::ACTIVE,
+            'zone_id' => $zone->id,
+            'full_address' => 'Business bay',
         ])->assertRedirect(route('gh.customers.index'));
 
         $this->assertDatabaseHas('gh_customers', ['type' => GhCustomerType::B2B, 'name_en' => 'Corp']);
@@ -52,6 +59,7 @@ class CustomersZonesContractsTest extends TestCase
             'type' => GhCustomerType::B2C,
             'name_ar' => 'عميل محدّث',
             'name_en' => 'Guest Updated',
+            'phone' => '0500000001',
             'status' => GhCatalogStatus::INACTIVE,
         ])->assertRedirect(route('gh.customers.index'));
 
@@ -70,7 +78,7 @@ class CustomersZonesContractsTest extends TestCase
         $this->actingAs($manager)->post(route('gh.customers.addresses.store', $customer), [
             'zone_id' => $zone->id,
             'label' => 'Home',
-            'building' => 'V1',
+            'full_address' => 'Home street details',
             'is_default' => true,
         ])->assertRedirect();
 
@@ -81,6 +89,7 @@ class CustomersZonesContractsTest extends TestCase
         $this->actingAs($manager)->post(route('gh.customers.addresses.store', $customer), [
             'zone_id' => $zone->id,
             'label' => 'Office',
+            'full_address' => 'Office tower lobby',
             'is_default' => true,
         ])->assertRedirect();
 
@@ -88,19 +97,27 @@ class CustomersZonesContractsTest extends TestCase
         $this->assertDatabaseHas('gh_customer_addresses', ['label' => 'Office', 'is_default' => 1]);
         $this->assertDatabaseHas('gh_customer_addresses', ['label' => 'Home', 'is_default' => 0]);
 
+        $leaf = GhGeoArea::factory()->childOf($zone->geoArea->parent)->create([
+            'name_en' => 'Deira',
+            'name_ar' => 'ديرة',
+            'type' => 'area',
+        ]);
         $this->actingAs($manager)->post(route('gh.zones.store'), [
+            'geo_area_id' => $leaf->id,
             'name_ar' => 'ديرة',
             'name_en' => 'Deira',
             'min_order_amount' => '25.00',
             'min_order_policy' => GhMinOrderPolicy::VALIDATION_ONLY,
             'status' => GhCatalogStatus::ACTIVE,
             'sort_order' => 1,
-        ])->assertRedirect(route('gh.zones.index'));
+        ])->assertRedirect(route('gh.zones.index', ['geo_area_id' => $leaf->id]));
 
         $this->assertDatabaseHas('gh_zones', [
+            'geo_area_id' => $leaf->id,
             'name_en' => 'Deira',
             'min_order_policy' => GhMinOrderPolicy::VALIDATION_ONLY,
         ]);
+        $this->assertNotNull(GhZone::query()->where('geo_area_id', $leaf->id)->value('emirate_id'));
     }
 
     public function test_contract_overlap_and_offering_pricing_rules(): void

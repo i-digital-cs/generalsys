@@ -10,7 +10,7 @@ class UpdateGhOrderRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return GhCatalogAccess::mayManage($this->user());
+        return GhCatalogAccess::mayOperate($this->user());
     }
 
     /** @return array<string, mixed> */

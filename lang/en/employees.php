@@ -115,6 +115,7 @@ return [
         'ASSISTANT' => 'Admin Assistant',
         'DRIVER' => 'Driver',
         'SALES' => 'Sales',
+        'CUSTOMER_CARE' => 'Customer Care',
     ],
     'statuses' => [
         'ACTIVE' => 'Active',

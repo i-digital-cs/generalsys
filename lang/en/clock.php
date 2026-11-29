@@ -7,6 +7,8 @@ return [
     'shift_type' => 'Work type',
     'clock_in' => 'Clock In',
     'clock_out' => 'Clock Out',
+    'use_button_not_url' => 'Use the Clock In / Clock Out button on this page. Opening the punch link directly does not record attendance.',
+    'session_expired' => 'Your session expired while the attendance page was open. Sign in again, then use the Clock In / Clock Out button. Your previous punches were not changed.',
     'clocked_at' => 'Clocked in at',
     'expected_start' => 'Scheduled start',
     'expected_end' => 'Scheduled end',

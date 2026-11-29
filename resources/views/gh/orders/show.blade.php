@@ -65,7 +65,8 @@
                     </div>
                     <div class="mb-2"><span class="form-label d-block mb-0">{{ __('gh.orders.select_address') }}</span>
                         <span class="hp-value">{{ $order->address?->label }}</span>
-                        <div class="text-body-secondary">{{ $order->address?->building }} {{ $order->address?->street }} {{ $order->address?->area }}</div>
+                        @php($orderAddressLine = $order->address?->fullAddressText() ?? '')
+                        <div class="text-body-secondary text-break">{{ $orderAddressLine !== '' ? $orderAddressLine : '—' }}</div>
                     </div>
                     <div><span class="form-label d-block mb-0">{{ __('gh.orders.zone') }}</span>
                         <span class="hp-value">{{ $order->zone?->localizedName() }}</span>

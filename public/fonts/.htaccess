@@ -1,0 +1,11 @@
+# Non-hashed font files and fonts.css — shorter public cache with revalidation.
+# Do not use immutable: filenames are stable across deploys.
+<IfModule mod_headers.c>
+    Header set Cache-Control "public, max-age=604800, must-revalidate"
+    Header unset Set-Cookie
+</IfModule>
+
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresDefault "access plus 7 days"
+</IfModule>
