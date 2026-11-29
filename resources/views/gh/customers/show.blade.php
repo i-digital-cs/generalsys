@@ -96,6 +96,8 @@
                                                         data-label="{{ $address->label }}"
                                                         data-zone-id="{{ $address->zone_id }}"
                                                         data-full-address="{{ $meta['full_address'] }}"
+                                                        data-latitude="{{ \App\Support\GeneralHouse\GhMapsUrl::hasCoordinates($address->latitude, $address->longitude) ? $address->latitude : '' }}"
+                                                        data-longitude="{{ \App\Support\GeneralHouse\GhMapsUrl::hasCoordinates($address->latitude, $address->longitude) ? $address->longitude : '' }}"
                                                         data-is-default="{{ $address->is_default ? '1' : '0' }}">
                                                     {{ __('general.edit') }}
                                                 </button>
@@ -115,9 +117,49 @@
                                     <span class="text-body-secondary">{{ __('gh.fields.full_address') }}:</span>
                                     <span class="hp-value">{{ $meta['full_address'] !== '' ? $meta['full_address'] : '—' }}</span>
                                 </p>
+                                @php
+                                    $addrHasLoc = \App\Support\GeneralHouse\GhMapsUrl::hasCoordinates($address->latitude, $address->longitude);
+                                @endphp
+                                <p class="small mb-0 mt-1">
+                                    @if ($addrHasLoc)
+                                        <span class="badge text-bg-success">{{ __('gh.location.saved_badge') }}</span>
+                                        <span class="num-ltr text-body-secondary ms-1">{{ $address->latitude }}, {{ $address->longitude }}</span>
+                                    @else
+                                        <span class="badge text-bg-secondary">{{ __('gh.location.missing_badge') }}</span>
+                                    @endif
+                                </p>
                                 @if ($meta['referenced'])
                                     <p class="small text-body-secondary mb-0 mt-2">{{ __('gh.customers.address_locked_hint') }}</p>
                                 @endif
+                                <div class="mt-2 d-flex flex-wrap gap-1">
+                                    @if ($addrHasLoc)
+                                        <a class="btn btn-outline-primary btn-sm"
+                                           href="{{ \App\Support\GeneralHouse\GhMapsUrl::searchUrl($address->latitude, $address->longitude) }}"
+                                           target="_blank"
+                                           rel="noopener noreferrer">
+                                            <i class="bi bi-geo-alt" aria-hidden="true"></i>
+                                            {{ __('gh.location.open_maps') }}
+                                        </a>
+                                        <a class="btn btn-outline-secondary btn-sm"
+                                           href="{{ \App\Support\GeneralHouse\GhMapsUrl::directionsUrl($address->latitude, $address->longitude) }}"
+                                           target="_blank"
+                                           rel="noopener noreferrer">
+                                            {{ __('gh.location.directions') }}
+                                        </a>
+                                    @endif
+                                    @if ($canManage)
+                                        <button type="button"
+                                                class="btn btn-outline-primary btn-sm"
+                                                data-bs-toggle="modal"
+                                                data-bs-target="#gh-address-location-modal"
+                                                data-action="{{ route('gh.customers.addresses.location', [$customer, $address]) }}"
+                                                data-label="{{ $address->label }}"
+                                                data-latitude="{{ $addrHasLoc ? $address->latitude : '' }}"
+                                                data-longitude="{{ $addrHasLoc ? $address->longitude : '' }}">
+                                            {{ $addrHasLoc ? __('gh.location.edit_location') : __('gh.location.set_location') }}
+                                        </button>
+                                    @endif
+                                </div>
                             </article>
                         @empty
                             <p class="text-body-secondary small mb-0">{{ __('gh.customers.addresses_empty') }}</p>
@@ -183,6 +225,14 @@
                             <textarea id="addr-c-full" name="full_address" class="form-control form-control-sm" rows="3" required maxlength="500">{{ old('full_address') }}</textarea>
                         </div>
                         <div class="col-12">
+                            @include('gh.partials.location-picker', [
+                                'pickerId' => 'gh-loc-addr-create',
+                                'latName' => 'latitude',
+                                'lngName' => 'longitude',
+                                'compact' => true,
+                            ])
+                        </div>
+                        <div class="col-12">
                             <div class="form-check">
                                 <input class="form-check-input" type="checkbox" value="1" name="is_default" id="addr-c-default" @checked(old('is_default'))>
                                 <label class="form-check-label" for="addr-c-default">{{ __('gh.fields.is_default') }}</label>
@@ -225,11 +275,45 @@
                             <textarea id="addr-e-full" name="full_address" class="form-control form-control-sm" rows="3" required maxlength="500"></textarea>
                         </div>
                         <div class="col-12">
+                            @include('gh.partials.location-picker', [
+                                'pickerId' => 'gh-loc-addr-edit',
+                                'latName' => 'latitude',
+                                'lngName' => 'longitude',
+                                'compact' => true,
+                            ])
+                        </div>
+                        <div class="col-12">
                             <div class="form-check">
                                 <input class="form-check-input" type="checkbox" value="1" name="is_default" id="addr-e-default">
                                 <label class="form-check-label" for="addr-e-default">{{ __('gh.fields.is_default') }}</label>
                             </div>
                         </div>
+                    </div>
+                    <div class="modal-footer py-2">
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">{{ __('general.cancel') }}</button>
+                        <button type="submit" class="btn btn-primary btn-sm">{{ __('general.save') }}</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <div class="modal fade" id="gh-address-location-modal" tabindex="-1" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered modal-lg">
+                <form method="post" id="gh-address-location-form" class="modal-content">
+                    @csrf @method('PUT')
+                    <div class="modal-header py-2">
+                        <h2 class="modal-title h6 mb-0">{{ __('gh.location.edit_location') }}</h2>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('general.close') }}"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p class="small text-body-secondary" id="gh-address-location-label"></p>
+                        <p class="small text-body-secondary">{{ __('gh.location.location_only_hint') }}</p>
+                        @include('gh.partials.location-picker', [
+                            'pickerId' => 'gh-loc-addr-location-only',
+                            'latName' => 'latitude',
+                            'lngName' => 'longitude',
+                            'compact' => true,
+                        ])
                     </div>
                     <div class="modal-footer py-2">
                         <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">{{ __('general.cancel') }}</button>
@@ -248,6 +332,7 @@
 
 @if ($canManage)
 @push('scripts')
+    @vite(['resources/js/pages/gh-location-picker.js'])
 <script>
 document.getElementById('gh-address-edit-modal')?.addEventListener('show.bs.modal', function (e) {
     const b = e.relatedTarget;
@@ -258,6 +343,54 @@ document.getElementById('gh-address-edit-modal')?.addEventListener('show.bs.moda
     document.getElementById('addr-e-zone').value = b.dataset.zoneId || '';
     document.getElementById('addr-e-full').value = b.dataset.fullAddress || '';
     document.getElementById('addr-e-default').checked = b.dataset.isDefault === '1';
+    const picker = form.querySelector('[data-gh-location-picker]');
+    const lat = picker?.querySelector('[data-gh-loc-lat]');
+    const lng = picker?.querySelector('[data-gh-loc-lng]');
+    const has = (b.dataset.latitude || '') !== '';
+    if (lat) lat.value = b.dataset.latitude || '';
+    if (lng) lng.value = b.dataset.longitude || '';
+    const badge = picker?.querySelector('[data-gh-loc-badge]');
+    const status = picker?.querySelector('[data-gh-loc-status]');
+    if (badge) {
+        badge.textContent = has ? @json(__('gh.location.saved_badge')) : @json(__('gh.location.missing_badge'));
+        badge.classList.toggle('text-bg-success', has);
+        badge.classList.toggle('text-bg-secondary', !has);
+    }
+    if (status) {
+        status.innerHTML = has
+            ? `<span class="hp-value num-ltr">${@json(__('gh.location.coords'))}: ${lat.value}, ${lng.value}</span>`
+            : `<span class="text-body-secondary">${@json(__('gh.location.no_selection'))}</span>`;
+    }
+    const clearBtn = picker?.querySelector('[data-gh-loc-clear]');
+    if (clearBtn) clearBtn.disabled = !has;
+});
+document.getElementById('gh-address-location-modal')?.addEventListener('show.bs.modal', function (e) {
+    const b = e.relatedTarget;
+    if (!b) return;
+    const form = document.getElementById('gh-address-location-form');
+    form.action = b.dataset.action || '';
+    const labelEl = document.getElementById('gh-address-location-label');
+    if (labelEl) labelEl.textContent = b.dataset.label || '';
+    const picker = form.querySelector('[data-gh-location-picker]');
+    const lat = picker?.querySelector('[data-gh-loc-lat]');
+    const lng = picker?.querySelector('[data-gh-loc-lng]');
+    if (lat) lat.value = b.dataset.latitude || '';
+    if (lng) lng.value = b.dataset.longitude || '';
+    const badge = picker?.querySelector('[data-gh-loc-badge]');
+    const status = picker?.querySelector('[data-gh-loc-status]');
+    const has = (b.dataset.latitude || '') !== '';
+    if (badge) {
+        badge.textContent = has ? @json(__('gh.location.saved_badge')) : @json(__('gh.location.missing_badge'));
+        badge.classList.toggle('text-bg-success', has);
+        badge.classList.toggle('text-bg-secondary', !has);
+    }
+    if (status) {
+        status.innerHTML = has
+            ? `<span class="hp-value num-ltr">${@json(__('gh.location.coords'))}: ${lat.value}, ${lng.value}</span>`
+            : `<span class="text-body-secondary">${@json(__('gh.location.no_selection'))}</span>`;
+    }
+    const clearBtn = picker?.querySelector('[data-gh-loc-clear]');
+    if (clearBtn) clearBtn.disabled = !has;
 });
 </script>
 @endpush

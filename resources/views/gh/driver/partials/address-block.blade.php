@@ -1,9 +1,10 @@
 @php
+    use App\Support\GeneralHouse\GhMapsUrl;
+
     $addr = $order->address;
-    $mapsUrl = null;
-    if ($addr && $addr->latitude !== null && $addr->longitude !== null) {
-        $mapsUrl = 'https://www.google.com/maps/dir/?api=1&destination='.urlencode($addr->latitude.','.$addr->longitude);
-    }
+    $hasLocation = GhMapsUrl::hasCoordinates($addr?->latitude, $addr?->longitude);
+    $mapsUrl = $hasLocation ? GhMapsUrl::searchUrl($addr?->latitude, $addr?->longitude) : null;
+    $directionsUrl = $hasLocation ? GhMapsUrl::directionsUrl($addr?->latitude, $addr?->longitude) : null;
 @endphp
 <div class="card border-0 shadow-sm mb-3">
     <div class="card-header bg-transparent"><h2 class="h6 card-title mb-0">{{ __('gh.driver.location') }}</h2></div>
@@ -26,9 +27,19 @@
             @if ($addr?->zone)
                 <div class="small mt-1">{{ $addr->zone->localizedName() }}</div>
             @endif
+            @if ($hasLocation)
+                <span class="badge text-bg-success mt-1">{{ __('gh.location.saved_badge') }}</span>
+            @else
+                <span class="badge text-bg-secondary mt-1">{{ __('gh.location.missing_badge') }}</span>
+            @endif
         </div>
         @if ($mapsUrl)
-            <a class="btn btn-primary w-100" href="{{ $mapsUrl }}" target="_blank" rel="noopener noreferrer">{{ __('gh.driver.open_maps') }}</a>
+            <div class="d-grid gap-2">
+                <a class="btn btn-primary w-100" href="{{ $mapsUrl }}" target="_blank" rel="noopener noreferrer">{{ __('gh.location.open_maps') }}</a>
+                @if ($directionsUrl)
+                    <a class="btn btn-outline-primary w-100" href="{{ $directionsUrl }}" target="_blank" rel="noopener noreferrer">{{ __('gh.location.directions') }}</a>
+                @endif
+            </div>
         @endif
     </div>
 </div>

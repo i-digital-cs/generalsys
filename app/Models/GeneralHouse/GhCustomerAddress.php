@@ -77,4 +77,36 @@ class GhCustomerAddress extends Model
             ->filter()
             ->implode(', ');
     }
+
+    /**
+     * Compact card summary — does not rewrite stored text.
+     * Long Google Maps URLs are summarized for display only.
+     *
+     * @return array{text: string, title: string, is_maps_link: bool}
+     */
+    public function compactDisplayAddress(): array
+    {
+        $full = $this->fullAddressText();
+        $title = $full !== '' ? $full : '—';
+        if ($full !== '' && preg_match('#https?://(?:www\.)?(?:google\.com/maps|maps\.google\.com|maps\.app\.goo\.gl|goo\.gl|g\.co)\S*#i', $full)) {
+            return [
+                'text' => __('gh.location.maps_link_stored'),
+                'title' => $title,
+                'is_maps_link' => true,
+            ];
+        }
+        if (mb_strlen($full) > 140) {
+            return [
+                'text' => mb_substr($full, 0, 137).'…',
+                'title' => $title,
+                'is_maps_link' => false,
+            ];
+        }
+
+        return [
+            'text' => $title,
+            'title' => $title,
+            'is_maps_link' => false,
+        ];
+    }
 }

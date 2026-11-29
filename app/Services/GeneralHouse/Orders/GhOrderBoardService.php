@@ -6,6 +6,7 @@ use App\Models\GeneralHouse\GhOrder;
 use App\Models\User;
 use App\Support\GeneralHouse\GhCatalogAccess;
 use App\Support\GeneralHouse\GhDateTimePresenter;
+use App\Support\GeneralHouse\GhMapsUrl;
 use App\Support\GeneralHouse\GhOrderAccess;
 use App\Support\GeneralHouse\GhOrderBoardTab;
 use App\Support\GeneralHouse\GhOrderEventType;
@@ -964,7 +965,9 @@ final class GhOrderBoardService
             'warnings' => $warningList,
             'href' => $href,
             'task_type' => $taskType,
-            'maps_url' => $this->mapsUrl($addressLine, $addr?->latitude, $addr?->longitude),
+            'has_location' => GhMapsUrl::hasCoordinates($addr?->latitude, $addr?->longitude),
+            'maps_url' => GhMapsUrl::searchUrl($addr?->latitude, $addr?->longitude),
+            'maps_directions_url' => GhMapsUrl::directionsUrl($addr?->latitude, $addr?->longitude),
             'pickup_driver' => $order->pickupDriver?->localizedName(),
             'delivery_driver' => $order->deliveryDriver?->localizedName(),
             'needs_delivery_driver' => $needsDeliveryDriver,
@@ -1212,17 +1215,5 @@ final class GhOrderBoardService
                     ->orWhere('delivery_driver_id', $uid);
             })
             ->orderByDesc('delivered_at');
-    }
-
-    private function mapsUrl(string $addressLine, mixed $lat, mixed $lng): ?string
-    {
-        if ($lat !== null && $lng !== null && $lat !== '' && $lng !== '') {
-            return 'https://www.google.com/maps/search/?api=1&query='.urlencode($lat.','.$lng);
-        }
-        if (trim($addressLine) === '' || $addressLine === '—') {
-            return null;
-        }
-
-        return 'https://www.google.com/maps/search/?api=1&query='.urlencode($addressLine);
     }
 }

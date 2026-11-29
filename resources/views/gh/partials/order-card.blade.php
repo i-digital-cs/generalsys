@@ -145,11 +145,23 @@
                     <span>{{ __('gh.board.view') }}</span>
                 </a>
             @endif
-            @if ($role === 'driver' && ! empty($card['maps_url']) && empty($card['read_only']))
+            {{-- Open in Maps: Manager, Customer Care (admin board), and Driver — coordinate URLs only. --}}
+            @if (! empty($card['maps_url']))
                 <a href="{{ $card['maps_url'] }}" class="gh-board-btn gh-board-btn--ghost" target="_blank" rel="noopener">
                     <i class="bi bi-geo-alt" aria-hidden="true"></i>
-                    <span>{{ __('gh.driver.open_maps') }}</span>
+                    <span>{{ __('gh.location.open_maps') }}</span>
                 </a>
+                @if (! empty($card['maps_directions_url']))
+                    <a href="{{ $card['maps_directions_url'] }}" class="gh-board-btn gh-board-btn--ghost" target="_blank" rel="noopener">
+                        <i class="bi bi-sign-turn-right" aria-hidden="true"></i>
+                        <span>{{ __('gh.location.directions') }}</span>
+                    </a>
+                @endif
+            @else
+                <span class="gh-board-location-missing" title="{{ __('gh.location.missing_hint') }}">
+                    <i class="bi bi-geo" aria-hidden="true"></i>
+                    <span>{{ __('gh.location.missing_badge') }}</span>
+                </span>
             @endif
             @if ($role === 'admin' && ! empty($card['can_edit']))
                 <a href="{{ route('gh.orders.edit', $card['id']) }}" class="gh-board-btn gh-board-btn--ghost">

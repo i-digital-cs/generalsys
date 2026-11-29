@@ -3,10 +3,13 @@
 namespace App\Http\Requests\GeneralHouse;
 
 use App\Support\GeneralHouse\GhCatalogAccess;
+use App\Support\GeneralHouse\ValidatesGhCoordinates;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreGhCustomerAddressRequest extends FormRequest
 {
+    use ValidatesGhCoordinates;
+
     public function authorize(): bool
     {
         return GhCatalogAccess::mayOperate($this->user());
@@ -15,12 +18,12 @@ class StoreGhCustomerAddressRequest extends FormRequest
     /** @return array<string, mixed> */
     public function rules(): array
     {
-        return [
+        return array_merge([
             'zone_id' => ['required', 'integer', 'exists:gh_zones,id'],
             'label' => ['required', 'string', 'max:80'],
             'full_address' => ['required', 'string', 'max:500'],
             'is_default' => ['nullable', 'boolean'],
-        ];
+        ], $this->coordinateRules());
     }
 
     protected function prepareForValidation(): void
@@ -28,6 +31,7 @@ class StoreGhCustomerAddressRequest extends FormRequest
         if ($this->has('is_default')) {
             $this->merge(['is_default' => $this->boolean('is_default')]);
         }
+        $this->nullifyBlankCoordinateInputs();
     }
 
     /** @return array<string, string> */

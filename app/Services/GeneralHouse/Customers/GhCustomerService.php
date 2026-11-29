@@ -316,6 +316,8 @@ class GhCustomerService
                     'zone_id' => (int) $data['zone_id'],
                     'label' => __('gh.customers.primary_address_label'),
                     'full_address' => (string) ($data['full_address'] ?? ''),
+                    'latitude' => $data['latitude'] ?? null,
+                    'longitude' => $data['longitude'] ?? null,
                     'is_default' => true,
                 ]);
             }

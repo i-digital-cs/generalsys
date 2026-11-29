@@ -155,4 +155,32 @@ return [
         ))),
         'check_cache_ttl_seconds' => (int) env('GH_APP_VERSION_CHECK_CACHE_TTL', 900),
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Customer address map (Leaflet / OpenStreetMap) — free tiles only
+    |--------------------------------------------------------------------------
+    |
+    | Default viewport is UAE for orientation; it is NEVER persisted as a pin.
+    | Tile URL is configurable for future scaling (still no paid Google APIs).
+    |
+    */
+    'maps' => [
+        'tile_url' => env(
+            'GH_MAPS_TILE_URL',
+            'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
+        ),
+        'tile_attribution' => env(
+            'GH_MAPS_TILE_ATTRIBUTION',
+            '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+        ),
+        'tile_max_zoom' => (int) env('GH_MAPS_TILE_MAX_ZOOM', 19),
+        // UAE overview — orientation only (not a selected location).
+        'default_center_lat' => (float) env('GH_MAPS_DEFAULT_LAT', 24.4539),
+        'default_center_lng' => (float) env('GH_MAPS_DEFAULT_LNG', 54.3773),
+        'default_zoom' => (int) env('GH_MAPS_DEFAULT_ZOOM', 7),
+        'selected_zoom' => (int) env('GH_MAPS_SELECTED_ZOOM', 16),
+        'short_link_timeout_seconds' => (int) env('GH_MAPS_SHORT_LINK_TIMEOUT', 5),
+        'short_link_max_redirects' => (int) env('GH_MAPS_SHORT_LINK_MAX_REDIRECTS', 5),
+    ],
 ];

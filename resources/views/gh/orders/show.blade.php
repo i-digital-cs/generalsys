@@ -65,8 +65,36 @@
                     </div>
                     <div class="mb-2"><span class="form-label d-block mb-0">{{ __('gh.orders.select_address') }}</span>
                         <span class="hp-value">{{ $order->address?->label }}</span>
-                        @php($orderAddressLine = $order->address?->fullAddressText() ?? '')
+                        @php
+                            $orderAddressLine = $order->address?->fullAddressText() ?? '';
+                            $orderHasLoc = \App\Support\GeneralHouse\GhMapsUrl::hasCoordinates(
+                                $order->address?->latitude,
+                                $order->address?->longitude
+                            );
+                            $orderMapsUrl = $orderHasLoc
+                                ? \App\Support\GeneralHouse\GhMapsUrl::searchUrl($order->address?->latitude, $order->address?->longitude)
+                                : null;
+                            $orderDirectionsUrl = $orderHasLoc
+                                ? \App\Support\GeneralHouse\GhMapsUrl::directionsUrl($order->address?->latitude, $order->address?->longitude)
+                                : null;
+                        @endphp
                         <div class="text-body-secondary text-break">{{ $orderAddressLine !== '' ? $orderAddressLine : '—' }}</div>
+                        <div class="mt-1 d-flex flex-wrap align-items-center gap-2">
+                            @if ($orderMapsUrl)
+                                <span class="badge text-bg-success">{{ __('gh.location.saved_badge') }}</span>
+                                <a class="btn btn-outline-primary btn-sm" href="{{ $orderMapsUrl }}" target="_blank" rel="noopener noreferrer">
+                                    <i class="bi bi-geo-alt" aria-hidden="true"></i>
+                                    {{ __('gh.location.open_maps') }}
+                                </a>
+                                @if ($orderDirectionsUrl)
+                                    <a class="btn btn-outline-secondary btn-sm" href="{{ $orderDirectionsUrl }}" target="_blank" rel="noopener noreferrer">
+                                        {{ __('gh.location.directions') }}
+                                    </a>
+                                @endif
+                            @else
+                                <span class="badge text-bg-secondary">{{ __('gh.location.missing_badge') }}</span>
+                            @endif
+                        </div>
                     </div>
                     <div><span class="form-label d-block mb-0">{{ __('gh.orders.zone') }}</span>
                         <span class="hp-value">{{ $order->zone?->localizedName() }}</span>

@@ -130,6 +130,13 @@
                         <label class="form-label" for="full_address">{{ __('gh.fields.full_address') }} {!! $req !!}</label>
                         <textarea id="full_address" name="full_address" class="form-control form-control-sm" rows="3" required maxlength="500">{{ old('full_address') }}</textarea>
                     </div>
+                    <div class="col-12">
+                        @include('gh.partials.location-picker', [
+                            'pickerId' => 'gh-loc-customer-create',
+                            'latName' => 'latitude',
+                            'lngName' => 'longitude',
+                        ])
+                    </div>
                 @endunless
 
                 <div class="col-12 d-flex flex-wrap gap-2 mt-2">
@@ -158,6 +165,7 @@
 
 @unless ($isEdit)
 @push('scripts')
+    @vite(['resources/js/pages/gh-location-picker.js'])
 <script>
 (() => {
   const form = document.getElementById('gh-customer-form');

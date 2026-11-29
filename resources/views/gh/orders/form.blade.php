@@ -133,6 +133,8 @@
                             'add' => __('gh.orders.add_address'),
                             'saving' => __('gh.orders.address_saving'),
                             'save_error' => __('gh.orders.address_save_failed'),
+                            'location_saved' => __('gh.location.saved_badge'),
+                            'location_missing' => __('gh.location.missing_badge'),
                         ];
                     @endphp
                     <div class="col-12"
@@ -173,6 +175,11 @@
                                                 @endif
                                                 @if ($disabled)
                                                     <span class="badge text-bg-warning">{{ __('gh.orders.address_unserviceable') }}</span>
+                                                @endif
+                                                @if (! empty($card['has_location']))
+                                                    <span class="badge text-bg-success">{{ __('gh.location.saved_badge') }}</span>
+                                                @else
+                                                    <span class="badge text-bg-secondary">{{ __('gh.location.missing_badge') }}</span>
                                                 @endif
                                             </span>
                                             @if ($card['geo_path'] !== '')
@@ -223,6 +230,16 @@
                                               class="form-control"
                                               rows="3"
                                               maxlength="500">{{ old('new_address.full_address') }}</textarea>
+                                </div>
+                                <div class="col-12">
+                                    @include('gh.partials.location-picker', [
+                                        'pickerId' => 'gh-loc-order-new-address',
+                                        'latName' => $customer ? '' : 'new_address[latitude]',
+                                        'lngName' => $customer ? '' : 'new_address[longitude]',
+                                        'oldLatKey' => 'new_address.latitude',
+                                        'oldLngKey' => 'new_address.longitude',
+                                        'compact' => true,
+                                    ])
                                 </div>
                                 @if ($customer)
                                     <div class="col-12">
@@ -337,5 +354,5 @@
     @unless ($isEdit)
         @vite(['resources/js/pages/gh-customer-selector.js'])
     @endunless
-    @vite(['resources/js/pages/gh-order-addresses.js'])
+    @vite(['resources/js/pages/gh-order-addresses.js', 'resources/js/pages/gh-location-picker.js'])
 @endpush

@@ -1,4 +1,9 @@
 {
+  "_leaflet-src-7ah4FPQk.js": {
+    "file": "assets/leaflet-src-7ah4FPQk.js",
+    "name": "leaflet-src",
+    "isDynamicEntry": true
+  },
   "node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff": {
     "file": "assets/bootstrap-icons-BeopsB42.woff",
     "src": "node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff"
@@ -6,6 +11,26 @@
   "node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff2": {
     "file": "assets/bootstrap-icons-mSm7cUeB.woff2",
     "src": "node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff2"
+  },
+  "node_modules/leaflet/dist/images/layers-2x.png": {
+    "file": "assets/layers-2x-Bpkbi35X.png",
+    "src": "node_modules/leaflet/dist/images/layers-2x.png"
+  },
+  "node_modules/leaflet/dist/images/layers.png": {
+    "file": "assets/layers-BWBAp2CZ.png",
+    "src": "node_modules/leaflet/dist/images/layers.png"
+  },
+  "node_modules/leaflet/dist/images/marker-icon-2x.png": {
+    "file": "assets/marker-icon-2x-_ZA0WGCc.png",
+    "src": "node_modules/leaflet/dist/images/marker-icon-2x.png"
+  },
+  "node_modules/leaflet/dist/images/marker-icon.png": {
+    "file": "assets/marker-icon-hN30_KVU.png",
+    "src": "node_modules/leaflet/dist/images/marker-icon.png"
+  },
+  "node_modules/leaflet/dist/images/marker-shadow.png": {
+    "file": "assets/marker-shadow-f7SaPCxT.png",
+    "src": "node_modules/leaflet/dist/images/marker-shadow.png"
   },
   "resources/js/app.js": {
     "file": "assets/app-BXvWc-Rv.js",
@@ -31,8 +56,27 @@
     "src": "resources/js/pages/gh-customer-selector.js",
     "isEntry": true
   },
+  "resources/js/pages/gh-location-picker.js": {
+    "file": "assets/gh-location-picker-QdZOPrL7.js",
+    "name": "gh-location-picker",
+    "src": "resources/js/pages/gh-location-picker.js",
+    "isEntry": true,
+    "dynamicImports": [
+      "_leaflet-src-7ah4FPQk.js"
+    ],
+    "css": [
+      "assets/gh-location-picker-CLLlcC51.css"
+    ],
+    "assets": [
+      "assets/marker-icon-2x-_ZA0WGCc.png",
+      "assets/marker-icon-hN30_KVU.png",
+      "assets/marker-shadow-f7SaPCxT.png",
+      "assets/layers-BWBAp2CZ.png",
+      "assets/layers-2x-Bpkbi35X.png"
+    ]
+  },
   "resources/js/pages/gh-order-addresses.js": {
-    "file": "assets/gh-order-addresses-B_qBCaof.js",
+    "file": "assets/gh-order-addresses-DawVh1QS.js",
     "name": "gh-order-addresses",
     "src": "resources/js/pages/gh-order-addresses.js",
     "isEntry": true
@@ -50,12 +94,12 @@
     "isEntry": true
   },
   "resources/scss/app.rtl.scss": {
-    "file": "assets/app-BgS1aEZc.css",
+    "file": "assets/app-_oRSNJR2.css",
     "src": "resources/scss/app.rtl.scss",
     "isEntry": true
   },
   "resources/scss/app.scss": {
-    "file": "assets/app-DUKHxK-W.css",
+    "file": "assets/app-CerpUD0B.css",
     "src": "resources/scss/app.scss",
     "isEntry": true
   }

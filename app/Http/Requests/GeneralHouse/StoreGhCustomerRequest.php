@@ -5,11 +5,14 @@ namespace App\Http\Requests\GeneralHouse;
 use App\Support\GeneralHouse\GhCatalogAccess;
 use App\Support\GeneralHouse\GhCatalogStatus;
 use App\Support\GeneralHouse\GhCustomerType;
+use App\Support\GeneralHouse\ValidatesGhCoordinates;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 class StoreGhCustomerRequest extends FormRequest
 {
+    use ValidatesGhCoordinates;
+
     public function authorize(): bool
     {
         return GhCatalogAccess::mayOperate($this->user());
@@ -18,7 +21,7 @@ class StoreGhCustomerRequest extends FormRequest
     /** @return array<string, mixed> */
     public function rules(): array
     {
-        return [
+        return array_merge([
             'type' => ['required', Rule::in(GhCustomerType::ALL)],
             'name_ar' => ['required', 'string', 'max:150'],
             'name_en' => ['nullable', 'string', 'max:150'],
@@ -33,7 +36,7 @@ class StoreGhCustomerRequest extends FormRequest
             // Primary address on create (existing gh_customer_addresses columns — no migration).
             'zone_id' => ['required', 'integer', 'exists:gh_zones,id'],
             'full_address' => ['required', 'string', 'max:500'],
-        ];
+        ], $this->coordinateRules());
     }
 
     protected function prepareForValidation(): void
@@ -43,6 +46,7 @@ class StoreGhCustomerRequest extends FormRequest
                 'allow_duplicate_phone' => $this->boolean('allow_duplicate_phone'),
             ]);
         }
+        $this->nullifyBlankCoordinateInputs();
     }
 
     /** @return array<string, string> */

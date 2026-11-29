@@ -50,7 +50,10 @@ class UpdateGhOrderRequest extends FormRequest
             'new_address.street' => ['nullable', 'string', 'max:190'],
             'new_address.area' => ['nullable', 'string', 'max:120'],
             'new_address.directions' => ['nullable', 'string', 'max:500'],
+            'new_address.full_address' => ['nullable', 'string', 'max:500'],
             'new_address.is_default' => ['nullable', 'boolean'],
+            'new_address.latitude' => ['nullable', 'numeric', 'between:-90,90', 'required_with:new_address.longitude'],
+            'new_address.longitude' => ['nullable', 'numeric', 'between:-180,180', 'required_with:new_address.latitude'],
 
             // Operational edit may clear estimate lines; pickup records actuals.
             'lines' => ['nullable', 'array'],

@@ -5,7 +5,10 @@ namespace App\Services\GeneralHouse\Customers;
 use App\Models\GeneralHouse\GhCustomer;
 use App\Models\GeneralHouse\GhCustomerAddress;
 use App\Models\GeneralHouse\GhOrder;
+use App\Models\User;
+use App\Support\GeneralHouse\GhMapsUrl;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 class GhCustomerAddressService
@@ -25,7 +28,10 @@ class GhCustomerAddressService
      *     geo_path: string,
      *     is_default: bool,
      *     serviceable: bool,
-     *     zone_id: int
+     *     zone_id: int,
+     *     has_location: bool,
+     *     latitude: ?string,
+     *     longitude: ?string
      * }>
      */
     public function orderSelectionCards(GhCustomer $customer): array
@@ -47,6 +53,7 @@ class GhCustomerAddressService
                 } elseif ($zone !== null) {
                     $geoPath = $zone->localizedName();
                 }
+                $hasLocation = GhMapsUrl::hasCoordinates($address->latitude, $address->longitude);
 
                 return [
                     'id' => (int) $address->id,
@@ -56,6 +63,9 @@ class GhCustomerAddressService
                     'is_default' => (bool) $address->is_default,
                     'serviceable' => $this->zones->isServiceableZoneId((int) $address->zone_id),
                     'zone_id' => (int) $address->zone_id,
+                    'has_location' => $hasLocation,
+                    'latitude' => $hasLocation ? GhMapsUrl::formatCoord($address->latitude) : null,
+                    'longitude' => $hasLocation ? GhMapsUrl::formatCoord($address->longitude) : null,
                 ];
             })
             ->all();
@@ -114,6 +124,8 @@ class GhCustomerAddressService
                 $this->clearDefaults($customer->id);
             }
 
+            [$lat, $lng] = $this->pairCoords($data['latitude'] ?? null, $data['longitude'] ?? null);
+
             return GhCustomerAddress::query()->create([
                 'customer_id' => $customer->id,
                 'zone_id' => (int) $data['zone_id'],
@@ -122,8 +134,8 @@ class GhCustomerAddressService
                 'street' => $normalized['street'],
                 'area' => $normalized['area'],
                 'directions' => $normalized['directions'],
-                'latitude' => $this->nullableCoord($data['latitude'] ?? null),
-                'longitude' => $this->nullableCoord($data['longitude'] ?? null),
+                'latitude' => $lat,
+                'longitude' => $lng,
                 'is_default' => $makeDefault,
                 'default_for_customer_id' => $makeDefault ? $customer->id : null,
             ]);
@@ -168,6 +180,8 @@ class GhCustomerAddressService
                 }
             }
 
+            [$lat, $lng] = $this->pairCoords($data['latitude'] ?? null, $data['longitude'] ?? null);
+
             $address->update([
                 'zone_id' => (int) $data['zone_id'],
                 'label' => $normalized['label'],
@@ -175,13 +189,57 @@ class GhCustomerAddressService
                 'street' => $normalized['street'],
                 'area' => $normalized['area'],
                 'directions' => $normalized['directions'],
-                'latitude' => $this->nullableCoord($data['latitude'] ?? null),
-                'longitude' => $this->nullableCoord($data['longitude'] ?? null),
+                'latitude' => $lat,
+                'longitude' => $lng,
                 'is_default' => $makeDefault,
                 'default_for_customer_id' => $makeDefault ? $address->customer_id : null,
             ]);
 
             return $address->refresh();
+        });
+    }
+
+    /**
+     * Coords-only update for addresses referenced by orders (text/zone remain locked).
+     *
+     * @param  array{latitude?: mixed, longitude?: mixed}  $data
+     */
+    public function updateLocationOnly(GhCustomerAddress $address, array $data, ?User $actor): GhCustomerAddress
+    {
+        $this->assertBelongs($address);
+
+        return DB::transaction(function () use ($address, $data, $actor) {
+            $locked = GhCustomerAddress::query()->whereKey($address->id)->lockForUpdate()->firstOrFail();
+            [$lat, $lng] = $this->pairCoords($data['latitude'] ?? null, $data['longitude'] ?? null);
+
+            $before = [
+                'latitude' => $locked->latitude !== null ? (string) $locked->latitude : null,
+                'longitude' => $locked->longitude !== null ? (string) $locked->longitude : null,
+            ];
+
+            $locked->update([
+                'latitude' => $lat,
+                'longitude' => $lng,
+            ]);
+
+            $after = [
+                'latitude' => $lat,
+                'longitude' => $lng,
+            ];
+
+            // Existing audit infrastructure: structured application log (no new table / migration).
+            Log::info('gh.customer_address.location_updated', [
+                'event' => 'gh.customer_address.location_updated',
+                'address_id' => (int) $locked->id,
+                'customer_id' => (int) $locked->customer_id,
+                'actor_id' => $actor?->id,
+                'occurred_at' => now('UTC')->toIso8601String(),
+                'before' => $before,
+                'after' => $after,
+                'referenced_by_orders' => $this->isReferencedByOrders($locked),
+            ]);
+
+            return $locked->refresh();
         });
     }
 
@@ -351,17 +409,49 @@ class GhCustomerAddressService
         }
     }
 
-    private function nullableCoord(mixed $raw): ?string
+    /**
+     * Both coordinates together or neither.
+     *
+     * @return array{0: ?string, 1: ?string}
+     */
+    private function pairCoords(mixed $latRaw, mixed $lngRaw): array
+    {
+        $latEmpty = $latRaw === null || $latRaw === '';
+        $lngEmpty = $lngRaw === null || $lngRaw === '';
+        if ($latEmpty && $lngEmpty) {
+            return [null, null];
+        }
+        if ($latEmpty || $lngEmpty) {
+            throw ValidationException::withMessages([
+                'latitude' => [__('gh.errors.coords_pair_required')],
+            ]);
+        }
+
+        return [$this->nullableCoord($latRaw, 'latitude'), $this->nullableCoord($lngRaw, 'longitude')];
+    }
+
+    private function nullableCoord(mixed $raw, string $field = 'latitude'): ?string
     {
         if ($raw === null || $raw === '') {
             return null;
         }
         if (! is_numeric($raw)) {
             throw ValidationException::withMessages([
-                'latitude' => [__('gh.errors.coords_invalid')],
+                $field => [__('gh.errors.coords_invalid')],
+            ]);
+        }
+        $value = (float) $raw;
+        if ($field === 'latitude' && ($value < -90.0 || $value > 90.0)) {
+            throw ValidationException::withMessages([
+                $field => [__('gh.errors.coords_invalid')],
+            ]);
+        }
+        if ($field === 'longitude' && ($value < -180.0 || $value > 180.0)) {
+            throw ValidationException::withMessages([
+                $field => [__('gh.errors.coords_invalid')],
             ]);
         }
 
-        return number_format((float) $raw, 7, '.', '');
+        return number_format($value, 7, '.', '');
     }
 }

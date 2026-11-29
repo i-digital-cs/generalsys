@@ -75,6 +75,11 @@
         if (disabled) {
             badges.push(`<span class="badge text-bg-warning">${escapeHtml(labels.unserviceable || '')}</span>`);
         }
+        if (card.has_location) {
+            badges.push(`<span class="badge text-bg-success">${escapeHtml(labels.location_saved || '')}</span>`);
+        } else {
+            badges.push(`<span class="badge text-bg-secondary">${escapeHtml(labels.location_missing || '')}</span>`);
+        }
 
         return `<div class="col-12 col-md-6">
             <label class="gh-address-card ${selected ? 'is-selected' : ''} ${disabled ? 'is-disabled' : ''}">
@@ -145,6 +150,9 @@
         const zoneId = root.querySelector('#new_address_zone')?.value || '';
         const fullAddress = (root.querySelector('[data-field="full_address"]')?.value || '').trim();
         const isDefault = !! root.querySelector('[data-field="is_default"]')?.checked;
+        const picker = root.querySelector('[data-gh-location-picker]');
+        const latitude = (picker?.querySelector('[data-gh-loc-lat]')?.value || '').trim();
+        const longitude = (picker?.querySelector('[data-gh-loc-lng]')?.value || '').trim();
 
         if (! label || ! zoneId || ! fullAddress) {
             setError(labels.save_error || '');
@@ -169,6 +177,10 @@
         body.append('full_address', fullAddress);
         if (isDefault) {
             body.append('is_default', '1');
+        }
+        if (latitude !== '' && longitude !== '') {
+            body.append('latitude', latitude);
+            body.append('longitude', longitude);
         }
 
         fetch(storeUrl, {
@@ -218,6 +230,8 @@
                 if (defaultCb) {
                     defaultCb.checked = false;
                 }
+                const clearBtn = picker?.querySelector('[data-gh-loc-clear]');
+                clearBtn?.click();
             })
             .catch((err) => {
                 if (err && err.name === 'AbortError') {

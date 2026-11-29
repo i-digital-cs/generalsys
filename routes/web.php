@@ -228,8 +228,13 @@ Route::middleware('auth')->group(function () {
 
         Route::post('/customers/{customer}/addresses', [GhCustomerAddressController::class, 'store'])->name('customers.addresses.store');
         Route::put('/customers/{customer}/addresses/{address}', [GhCustomerAddressController::class, 'update'])->name('customers.addresses.update');
+        Route::put('/customers/{customer}/addresses/{address}/location', [GhCustomerAddressController::class, 'updateLocation'])
+            ->name('customers.addresses.location');
         Route::delete('/customers/{customer}/addresses/{address}', [GhCustomerAddressController::class, 'destroy'])->name('customers.addresses.destroy');
         Route::post('/customers/{customer}/addresses/{address}/default', [GhCustomerAddressController::class, 'makeDefault'])->name('customers.addresses.default');
+        Route::post('/maps/resolve-link', [GhCustomerAddressController::class, 'resolveMapsLink'])
+            ->middleware('throttle:30,1')
+            ->name('maps.resolve-link');
         Route::put('/customers/{customer}/price-list', [GhCustomerController::class, 'assignPriceList'])->name('customers.price-list');
         Route::post('/customers/{customer}/offering-prices', [GhCustomerController::class, 'storeOfferingPrice'])->name('customers.offering-prices.store');
         Route::delete('/customers/{customer}/offering-prices/{offeringPrice}', [GhCustomerController::class, 'destroyOfferingPrice'])->name('customers.offering-prices.destroy');

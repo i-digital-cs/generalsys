@@ -14,6 +14,7 @@ export default defineConfig({
                 'resources/js/pages/clock-photos.js',
                 'resources/js/pages/gh-customer-selector.js',
                 'resources/js/pages/gh-order-addresses.js',
+                'resources/js/pages/gh-location-picker.js',
             ],
             refresh: true,
         }),

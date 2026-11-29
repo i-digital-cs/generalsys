@@ -36,6 +36,8 @@ class StoreGhOrderRequest extends FormRequest
             'new_address.area' => ['nullable', 'string', 'max:120'],
             'new_address.directions' => ['nullable', 'string', 'max:500'],
             'new_address.is_default' => ['nullable', 'boolean'],
+            'new_address.latitude' => ['nullable', 'numeric', 'between:-90,90', 'required_with:new_address.longitude'],
+            'new_address.longitude' => ['nullable', 'numeric', 'between:-180,180', 'required_with:new_address.latitude'],
 
             // Booking-time lines are optional — garments are recorded at pickup.
             'lines' => ['nullable', 'array'],
@@ -77,12 +79,17 @@ class StoreGhOrderRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
-        if ($this->has('new_address.is_default')) {
-            $this->merge([
-                'new_address' => array_merge($this->input('new_address', []), [
-                    'is_default' => $this->boolean('new_address.is_default'),
-                ]),
-            ]);
+        $newAddress = $this->input('new_address');
+        if (is_array($newAddress)) {
+            if (array_key_exists('is_default', $newAddress) || $this->has('new_address.is_default')) {
+                $newAddress['is_default'] = $this->boolean('new_address.is_default');
+            }
+            foreach (['latitude', 'longitude'] as $coord) {
+                if (array_key_exists($coord, $newAddress) && ($newAddress[$coord] === '' || $newAddress[$coord] === null)) {
+                    $newAddress[$coord] = null;
+                }
+            }
+            $this->merge(['new_address' => $newAddress]);
         }
 
         $scheduled = trim((string) $this->input('scheduled_pickup_at', ''));

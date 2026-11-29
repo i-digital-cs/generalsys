@@ -2153,3 +2153,39 @@ label.gh-address-card.is-disabled {
 [data-bs-theme='dark'] label.gh-address-card.is-disabled {
     background: #0d1117;
 }
+
+// Customer address GPS / Leaflet picker (lazy map — tiles only after Show map).
+.gh-location-picker {
+    padding: .55rem .65rem;
+    border: 1px solid var(--gh-board-line, #e4e1d6);
+    border-radius: .45rem;
+    background: color-mix(in srgb, var(--gh-board-cream, #f7f4ec) 55%, #fff);
+}
+
+.gh-location-picker--compact {
+    padding: .45rem .5rem;
+}
+
+.gh-location-picker__map-el {
+    width: 100%;
+    height: 220px;
+    border-radius: .35rem;
+    border: 1px solid var(--gh-board-line, #e4e1d6);
+    z-index: 0;
+}
+
+@media (max-width: 575.98px) {
+    .gh-location-picker__map-el {
+        height: 200px;
+    }
+}
+
+.gh-board-location-missing {
+    display: inline-flex;
+    align-items: center;
+    gap: .2rem;
+    font-size: .625rem;
+    font-weight: 650;
+    color: var(--gh-board-muted, #7a7785);
+    white-space: nowrap;
+}
