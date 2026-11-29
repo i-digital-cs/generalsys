@@ -5,17 +5,13 @@
     $sortable = $sortable ?? false;
     $role = $role ?? 'driver';
     $reorderDriverUserId = isset($reorderDriverUserId) ? (int) $reorderDriverUserId : 0;
-    // GH-10 Board Card Stack — Daily Movement only (never sequencing / Sortable).
-    $enableCustomerStacks = (bool) ($enableCustomerStacks ?? false) && ! $sortable;
+    // GH-10 playing-card groups — Daily Movement only (never sequencing / Sortable).
+    $enableCustomerGroups = (bool) ($enableCustomerGroups ?? $enableCustomerStacks ?? false) && ! $sortable;
 @endphp
 
 @if (count($groups) === 0)
     <x-empty-state :title="__('gh.board.empty')" icon="bi-clipboard-check" :text="__('gh.board.empty_hint')" />
 @else
-    {{--
-      GH-03: SortableJS is manager-only when enabled.
-      GH-10 stacks are browse-only and never wrap Sortable items.
-    --}}
     <div
         class="gh-board-groups"
         @if ($sortable)
@@ -39,12 +35,12 @@
                         data-error-message="{{ __('gh.board.reorder_failed') }}"
                     @endif
                 >
-                    @if ($enableCustomerStacks)
-                        @foreach (\App\Services\GeneralHouse\Orders\GhOrderBoardService::customerStackUnits($group['orders']) as $unit)
-                            @if ($unit['type'] === 'stack')
-                                <div class="gh-board-area-item gh-board-area-item--stack">
+                    @if ($enableCustomerGroups)
+                        @foreach (\App\Services\GeneralHouse\Orders\GhOrderBoardService::customerIdGroupUnits($group['orders']) as $unit)
+                            @if ($unit['type'] === 'group')
+                                <div class="gh-board-area-item gh-board-area-item--group">
                                     <div class="gh-board-area-item__body min-w-0">
-                                        @include('gh.partials.order-card-stack', [
+                                        @include('gh.partials.order-customer-group', [
                                             'cards' => $unit['cards'],
                                             'role' => $role,
                                             'customerId' => $unit['customer_id'] ?? 0,

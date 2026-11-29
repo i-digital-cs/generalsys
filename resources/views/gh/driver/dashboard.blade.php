@@ -34,12 +34,12 @@
         <div class="alert alert-info small py-2" role="status">{{ __('gh.board.working_readonly_hint') }}</div>
     @endif
 
-    {{-- GH-10 Board Card Stack: Admin Daily Movement only — driver workspace stays flat. --}}
+    {{-- GH-10 compact consecutive customer groups on Driver Daily Movement. --}}
     @include('gh.partials.order-board-groups', [
         'groups' => $board['groups'],
         'role' => 'driver',
         'sortable' => false,
-        'enableCustomerStacks' => false,
+        'enableCustomerGroups' => ($board['tab'] ?? '') === 'daily',
     ])
 
     @include('gh.partials.order-board-pager', [

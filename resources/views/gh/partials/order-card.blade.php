@@ -23,12 +23,23 @@
     };
     $canExecute = $role === 'driver' && ! empty($card['can_execute_task']);
     $taskLabel = (string) ($card['task_action_label'] ?? __('gh.board.view'));
+    $hideSharedIdentity = (bool) ($hideSharedIdentity ?? false);
+    $notScheduled = in_array($card['schedule_kind'] ?? '', ['delivery', 'working'], true)
+        && ! empty($card['delivery_not_scheduled']);
+    $appointmentWhen = $notScheduled
+        ? null
+        : trim(($card['scheduled_date'] ?? '').' — '.($card['scheduled_time'] ?? ''));
+    $appointmentTitle = match ($card['schedule_kind'] ?? 'pickup') {
+        'delivery', 'working' => ($card['delivery_scheduled_full'] ?? __('gh.orders.delivery_not_scheduled')),
+        default => ($card['pickup_scheduled_full'] ?? ($card['scheduled_date_full'] ?? '')),
+    };
 @endphp
 <article
-    class="gh-order-card {{ ! empty($card['overdue']) ? 'is-overdue' : '' }} {{ ! empty($card['read_only']) ? 'is-readonly' : '' }}"
+    class="gh-order-card {{ ! empty($card['overdue']) ? 'is-overdue' : '' }} {{ ! empty($card['read_only']) ? 'is-readonly' : '' }} {{ $hideSharedIdentity ? 'gh-order-card--in-group' : '' }}"
     data-order-id="{{ $card['id'] }}"
     data-gh-order-card
 >
+    {{-- Row: reference at inline-start (RTL = right) · status/badges at opposite end --}}
     <header class="gh-order-card__head">
         <a href="{{ $card['href'] }}" class="gh-order-card__ref num-ltr">{{ $card['reference'] }}</a>
         <div class="gh-order-card__badges">
@@ -46,34 +57,25 @@
         </div>
     </header>
 
-    {{-- Upper: 3 inline [icon][value] groups — seq fixed, customer/address flex --}}
-    <div class="gh-order-card__meta gh-order-card__meta--3" data-gh-card-upper role="group" aria-label="{{ __('gh.board.sequence') }}">
+    {{-- Compact identity: seq + customer (standalone) + address --}}
+    <div class="gh-order-card__meta {{ $hideSharedIdentity ? 'gh-order-card__meta--2' : 'gh-order-card__meta--3' }}" data-gh-card-upper role="group" aria-label="{{ __('gh.board.sequence') }}">
         <div class="gh-order-card__cell gh-order-card__cell--seq">
             <span class="gh-order-card__icon" aria-hidden="true"><i class="bi bi-list-ol"></i></span>
             <span class="gh-order-card__value num-ltr" title="#{{ $card['sequence'] }}">#{{ $card['sequence'] }}</span>
         </div>
-        <div class="gh-order-card__cell gh-order-card__cell--customer">
-            <span class="gh-order-card__icon" aria-hidden="true"><i class="bi bi-person"></i></span>
-            <span class="gh-order-card__value" title="{{ $card['customer_name'] }}">{{ $card['customer_name'] }}</span>
-        </div>
+        @unless ($hideSharedIdentity)
+            <div class="gh-order-card__cell gh-order-card__cell--customer">
+                <span class="gh-order-card__icon" aria-hidden="true"><i class="bi bi-person"></i></span>
+                <span class="gh-order-card__value" title="{{ $card['customer_name'] }}">{{ $card['customer_name'] }}</span>
+            </div>
+        @endunless
         <div class="gh-order-card__cell gh-order-card__cell--address">
             <span class="gh-order-card__icon" aria-hidden="true"><i class="bi bi-geo-alt"></i></span>
             <span class="gh-order-card__value" title="{{ $card['address_line'] }}">{{ $card['address_line'] }}</span>
         </div>
     </div>
 
-    {{-- Lower: dedicated appointment row (date+time grouped) + quiet secondary meta --}}
-    @php
-        $notScheduled = in_array($card['schedule_kind'] ?? '', ['delivery', 'working'], true)
-            && ! empty($card['delivery_not_scheduled']);
-        $appointmentWhen = $notScheduled
-            ? null
-            : trim(($card['scheduled_date'] ?? '').' — '.($card['scheduled_time'] ?? ''));
-        $appointmentTitle = match ($card['schedule_kind'] ?? 'pickup') {
-            'delivery', 'working' => ($card['delivery_scheduled_full'] ?? __('gh.orders.delivery_not_scheduled')),
-            default => ($card['pickup_scheduled_full'] ?? ($card['scheduled_date_full'] ?? '')),
-        };
-    @endphp
+    {{-- Single-line schedule + quiet secondary meta (no oversized panel) --}}
     <div class="gh-order-card__lower" data-gh-card-lower>
         <div class="gh-order-card__appointment" data-gh-card-appointment title="{{ $appointmentTitle }}">
             <div class="gh-order-card__appointment-main">
@@ -117,7 +119,6 @@
                         ? route('gh.orders.confirm-delivery', $card['id'])
                         : route('gh.orders.confirm-pickup', $card['id']);
                 @endphp
-                {{-- GH-11: quick confirm modal; full workspace remains via View. --}}
                 <button
                     type="button"
                     class="gh-board-btn"

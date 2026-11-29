@@ -519,9 +519,9 @@ body.hp-driver-sorting {
 .gh-board-area-list {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--gh-board-gap, .65rem);
-    // Stretch items within each grid *row* only (not across the whole board).
-    align-items: stretch;
+    gap: var(--gh-board-gap, .55rem);
+    // Natural card height — do not stretch peers to the tallest row cell.
+    align-items: start;
     background: transparent;
     border: 0;
     border-radius: 0;
@@ -550,11 +550,11 @@ body.hp-driver-sorting {
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: .3rem;
+    gap: .2rem;
     min-width: 0;
     width: 100%;
-    height: 100%; // fill the grid row cell so peers match
-    padding: .55rem .6rem .5rem;
+    height: auto;
+    padding: .5rem .55rem .45rem; // ~8–10px
     background: var(--gh-board-card, #fff);
     border: 1px solid var(--gh-board-line, #e4e1d6);
     border-radius: var(--gh-board-radius, .45rem);
@@ -564,165 +564,243 @@ body.hp-driver-sorting {
 .gh-board-area-item__body {
     display: flex;
     flex-direction: column;
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-width: 0;
     min-height: 0;
     width: 100%;
-}
-
-// GH-10 Board Card Stack — Admin Daily Movement only (overlapping real cards).
-.gh-board-area-item--stack {
     height: auto;
-    align-self: start;
-    padding: .45rem .5rem .55rem;
-    isolation: isolate;
-    z-index: 0;
-    overflow: visible;
 }
 
-.gh-card-stack {
-    --gh-stack-peek: 3.2rem; // ~25% of a compact card; header = ref + status
-    --gh-stack-shift: 0.45rem;
-    --gh-stack-behind: 0;
-    --gh-stack-dir: 1;
+// GH-10 reference playing-card customer groups (Admin + Driver Daily).
+// Collapsed: compact front card + peeks behind/below. Expanded: stacked cards, no peeks.
+.gh-board-area-item--group {
+    height: auto;
+    min-height: 0;
+    align-self: stretch;
+    padding: .3rem .35rem .35rem;
+    overflow: visible;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+}
+
+.gh-customer-group {
+    --gh-group-cream: #fdf8f3;
+    --gh-group-navy: #101044;
+    --gh-peek-step: .28rem;
+    --gh-peek-shift: .38rem;
+    --gh-peek-dir: 1;
     display: flex;
     flex-direction: column;
-    gap: .4rem;
+    gap: .28rem;
     width: 100%;
     min-width: 0;
+    min-height: 0;
+    height: auto;
+    padding: .35rem .4rem .4rem;
+    border-radius: .55rem;
+    background: var(--gh-group-cream);
+    border: 1px solid color-mix(in srgb, var(--gh-group-navy) 8%, #e8e0d6);
+    box-shadow: none;
 }
 
-.gh-card-stack__toolbar {
+[dir="rtl"] .gh-customer-group {
+    --gh-peek-dir: -1;
+}
+
+[dir="ltr"] .gh-customer-group {
+    --gh-peek-dir: 1;
+}
+
+.gh-customer-group__header {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: space-between;
     gap: .35rem;
+    min-height: 1.5rem; // ~24px
+    max-height: 1.875rem; // ~30px target
 }
 
-.gh-card-stack__count {
+.gh-customer-group__identity {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.gh-customer-group__title-row {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: .25rem .35rem;
+    min-width: 0;
+}
+
+.gh-customer-group__name {
+    font-weight: 700;
+    color: var(--gh-group-navy);
+    font-size: .78rem;
+    line-height: 1.2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.gh-customer-group__count {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 1.6rem;
-    padding: .1rem .45rem;
+    flex: 0 0 auto;
+    padding: .04rem .32rem;
     border-radius: 999px;
-    font-size: .75rem;
-    font-weight: 700;
-    color: var(--gh-board-navy, #101044);
-    background: color-mix(in srgb, var(--gh-board-yellow, #ffd329) 55%, #fff);
+    font-size: .62rem;
+    font-weight: 600;
+    color: #5b6472;
+    background: color-mix(in srgb, #94a3b8 18%, #fff);
+    white-space: nowrap;
 }
 
-.gh-card-stack__toggle {
-    font-size: .8rem;
-    padding: .2rem .55rem;
+.gh-customer-group__toggle {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: .15rem;
+    padding: .05rem .1rem;
+    border: 0;
+    background: transparent;
+    color: #64748b;
+    font-size: .7rem;
+    font-weight: 600;
+    line-height: 1.15;
+    cursor: pointer;
+    white-space: nowrap;
 }
 
-.gh-card-stack__deck {
+.gh-customer-group__toggle:hover,
+.gh-customer-group__toggle:focus-visible {
+    color: var(--gh-group-navy);
+}
+
+.gh-customer-group__toggle-expand,
+.gh-customer-group__toggle-collapse {
+    display: inline-flex;
+    align-items: center;
+    gap: .15rem;
+}
+
+.gh-customer-group__body {
+    min-height: 0;
+    height: auto;
+}
+
+.gh-customer-group__stack {
     position: relative;
     display: flex;
     flex-direction: column;
+    gap: 0;
     width: 100%;
     min-width: 0;
-    isolation: isolate;
+    min-height: 0;
+    // Room for peeks that sit behind/below the front card.
+    padding-block-end: calc(var(--gh-peek-count, 0) * var(--gh-peek-step));
 }
 
-.gh-card-stack__layer {
-    position: relative;
-    z-index: var(--stack-z, 1);
-    width: 100%;
-    min-width: 0;
-    border-radius: var(--gh-board-radius, .45rem);
-    background: var(--gh-board-card, #fff);
-    border: 1px solid var(--gh-board-line, #e4e1d6);
-    box-shadow:
-        0 1px 0 color-mix(in srgb, var(--gh-board-navy, #101044) 6%, transparent),
-        0 8px 18px color-mix(in srgb, var(--gh-board-navy, #101044) 10%, transparent);
-    transition:
-        transform 250ms ease,
-        top 250ms ease,
-        margin 250ms ease,
-        max-height 250ms ease,
-        box-shadow 250ms ease,
-        opacity 250ms ease;
+.gh-customer-group__peeks {
+    position: absolute;
+    inset-inline: .2rem;
+    bottom: 0;
+    top: auto;
+    height: calc(var(--gh-peek-count, 0) * var(--gh-peek-step) + .55rem);
+    pointer-events: none;
+    z-index: 0;
 }
 
-// Collapsed: peeks sit above the front card like a fanned deck (real clipped cards).
-.gh-card-stack:not([data-expanded="true"]) .gh-card-stack__deck {
-    padding-block-start: calc(var(--gh-stack-peek) * 0.82 * var(--gh-stack-behind, 0));
-}
-
-.gh-card-stack:not([data-expanded="true"]) .gh-card-stack__layer.is-behind {
+.gh-customer-group__peek {
     position: absolute;
     inset-inline-start: 0;
     inset-inline-end: 0;
-    top: calc((var(--stack-i, 1) - 1) * var(--gh-stack-peek) * 0.82);
-    max-height: var(--gh-stack-peek);
-    overflow: hidden;
-    pointer-events: none;
-    transform: translateX(calc(var(--gh-stack-dir, 1) * var(--stack-i, 1) * var(--gh-stack-shift)));
+    bottom: calc((var(--gh-peek-i, 1) - 1) * var(--gh-peek-step));
+    height: .65rem;
+    border-radius: 0 0 .45rem .45rem;
+    background: #fff;
+    border: 1px solid color-mix(in srgb, var(--gh-group-navy) 10%, #e5e0d8);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--gh-group-navy) 6%, transparent);
+    transform: translateX(calc(var(--gh-peek-dir, 1) * var(--gh-peek-i, 1) * var(--gh-peek-shift)));
 }
 
-.gh-card-stack:not([data-expanded="true"]) .gh-card-stack__layer.is-front {
+.gh-customer-group__front {
     position: relative;
-    z-index: calc(var(--stack-z, 1) + 20);
-    margin-block-start: 0;
-    transform: translateX(0);
-    pointer-events: auto;
+    z-index: 2;
+    min-width: 0;
 }
 
-.gh-card-stack:not([data-expanded="true"]) .gh-card-stack__layer.is-overflow {
+.gh-customer-group__front .gh-order-card,
+.gh-customer-group__row .gh-order-card {
+    background: #fff;
+    border: 1px solid color-mix(in srgb, var(--gh-group-navy) 10%, #e5e0d8);
+    border-radius: .45rem;
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--gh-group-navy) 6%, transparent);
+    padding: .4rem .5rem .4rem;
+}
+
+.gh-customer-group__rest {
     display: none;
-    pointer-events: none;
+    flex-direction: column;
+    gap: .4rem; // ~6–8px
+    width: 100%;
+    min-width: 0;
+    margin-block-start: .4rem;
 }
 
-[dir="rtl"] .gh-card-stack {
-    --gh-stack-dir: -1;
+.gh-customer-group__row {
+    width: 100%;
+    min-width: 0;
 }
 
-[dir="ltr"] .gh-card-stack {
-    --gh-stack-dir: 1;
+.gh-order-card--in-group {
+    padding: .4rem .5rem .4rem;
 }
 
-// Expanded: full vertical cards; no overlap with adjacent stacks.
-.gh-card-stack[data-expanded="true"] .gh-card-stack__deck {
-    gap: .65rem;
-    padding-block-start: 0;
+.gh-order-card--in-group [data-gh-card-upper].gh-order-card__meta--2 {
+    grid-template-columns: auto minmax(0, 1fr);
 }
 
-.gh-card-stack[data-expanded="true"] .gh-card-stack__layer {
-    position: relative;
-    top: auto;
-    max-height: none;
-    overflow: visible;
-    margin-block-end: 0;
-    transform: none;
-    pointer-events: auto;
+// Expanded: peeks off; rest in normal flow; no leftover collapsed height.
+.gh-customer-group[data-expanded="true"] {
+    --gh-peek-count: 0;
 }
 
-.gh-card-stack[data-expanded="true"] .gh-card-stack__layer.is-overflow {
-    display: block;
-}
-
-.gh-card-stack[data-expanded="true"] .gh-card-stack__more {
+.gh-customer-group[data-expanded="true"] .gh-customer-group__peeks {
     display: none;
 }
 
-.gh-card-stack__more {
-    align-self: flex-start;
-    margin-block-start: .15rem;
-    padding: .15rem .5rem;
-    border-radius: 999px;
-    font-size: .75rem;
-    font-weight: 600;
-    color: var(--gh-board-navy, #101044);
-    background: color-mix(in srgb, var(--gh-board-navy, #101044) 6%, #fff);
-    border: 1px solid var(--gh-board-line, #e4e1d6);
+.gh-customer-group[data-expanded="true"] .gh-customer-group__stack {
+    padding-block-end: 0;
 }
 
-@media (prefers-reduced-motion: reduce) {
-    .gh-card-stack__layer {
-        transition: none;
+.gh-customer-group[data-expanded="true"] .gh-customer-group__rest {
+    display: flex;
+}
+
+@media (max-width: 575.98px) {
+    .gh-board-area-item {
+        padding: .45rem .5rem .4rem;
+    }
+
+    .gh-customer-group {
+        padding: .3rem .35rem .35rem;
+        gap: .22rem;
+    }
+
+    .gh-customer-group__header {
+        gap: .25rem;
+        min-height: 1.5rem;
+    }
+
+    .gh-order-card--in-group,
+    .gh-customer-group__front .gh-order-card,
+    .gh-customer-group__row .gh-order-card {
+        padding: .35rem .45rem .35rem;
     }
 }
 
@@ -755,7 +833,7 @@ body.hp-driver-sorting {
     }
 }
 
-// Compact operations card: fills the item; footer pins to bottom via margin-top: auto.
+// Compact operations card (standalone + grouped). Natural height — no peer stretch.
 .gh-order-card {
     border: 0;
     border-radius: 0;
@@ -765,36 +843,38 @@ body.hp-driver-sorting {
     min-width: 0;
     display: flex;
     flex-direction: column;
-    flex: 1 1 auto;
-    height: 100%;
-    gap: .4rem;
+    flex: 0 1 auto;
+    height: auto;
+    gap: .22rem;
 }
 
 .gh-order-card.is-readonly {
     opacity: .92;
 }
 
+// Reference at inline-start (RTL = right); status/badges at opposite end.
 .gh-order-card__head {
     display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    justify-content: flex-start;
-    gap: .3rem;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .35rem;
     margin-bottom: 0;
     min-width: 0;
 }
 
 .gh-order-card__ref {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
     min-width: 0;
-    max-width: 100%;
+    max-width: 62%;
     font-weight: 750;
-    font-size: .8125rem;
-    line-height: 1.2;
+    font-size: .75rem;
+    line-height: 1.15;
     color: var(--gh-board-navy, #101044);
     text-decoration: none;
-    // Never truncate order references mid-token.
-    overflow: visible;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
     text-align: start;
 }
@@ -808,11 +888,11 @@ body.hp-driver-sorting {
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: start;
+    justify-content: end;
     flex: 0 1 auto;
-    gap: .2rem;
+    gap: .15rem;
     min-width: 0;
-    width: 100%;
+    max-width: 55%;
     margin-inline-start: 0;
 }
 
@@ -820,11 +900,11 @@ body.hp-driver-sorting {
     display: inline-flex;
     align-items: center;
     max-width: 100%;
-    padding: .12rem .32rem;
-    border-radius: .3rem;
-    font-size: .625rem;
+    padding: .08rem .26rem;
+    border-radius: .25rem;
+    font-size: .5625rem;
     font-weight: 750;
-    line-height: 1.15;
+    line-height: 1.1;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -926,9 +1006,10 @@ body.hp-driver-sorting {
     flex: 0 1 auto;
 }
 
-// Board card badges reuse the same palette (keep size from .gh-order-card__badge).
+// Board card badges reuse the same palette (keep compact size from .gh-order-card__badge).
 .gh-order-card__badge.gh-status-badge {
-    padding: .12rem .32rem;
+    padding: .08rem .26rem;
+    font-size: .5625rem;
 }
 
 @media (max-width: 430px) {
@@ -941,8 +1022,7 @@ body.hp-driver-sorting {
     }
 
     .gh-order-card__appointment-main {
-        flex-wrap: wrap;
-        row-gap: .15rem;
+        flex-wrap: nowrap;
     }
 
     .hp-driver-task .card-body,
@@ -955,63 +1035,66 @@ body.hp-driver-sorting {
     width: 100%;
     min-width: 0;
     margin-bottom: 0;
-    column-gap: .4rem;
-    row-gap: .15rem;
+    column-gap: .3rem;
+    row-gap: .1rem;
 }
 
-// Seq (fixed) | customer (flex) | address (more flex) — not equal 1fr.
+// Seq | customer | address — no separator border.
 .gh-order-card__meta--3 {
     display: grid;
-    grid-template-columns: auto minmax(0, 1.15fr) minmax(0, 1.4fr);
+    grid-template-columns: auto minmax(0, 1.1fr) minmax(0, 1.35fr);
     margin-bottom: 0;
-    padding-bottom: .35rem;
-    border-bottom: 1px solid color-mix(in srgb, var(--gh-board-line, #e4e1d6) 80%, transparent);
+    padding-bottom: 0;
+    border-bottom: 0;
 }
 
-// Created | type — quiet secondary row under the appointment block.
+// Created | type — quiet secondary chips beside schedule when space allows.
 .gh-order-card__meta--2 {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     margin-bottom: 0;
-    column-gap: .55rem;
+    column-gap: .4rem;
 }
 
 .gh-order-card__lower {
     display: flex;
-    flex-direction: column;
-    gap: .3rem;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .15rem .45rem;
     min-width: 0;
     margin-bottom: 0;
 }
 
-// Slim appointment strip: kind + date/time + subtle UAE badge on one row.
+// Compact schedule line — no oversized background panel.
 .gh-order-card__appointment {
     display: flex;
     flex-direction: column;
     align-items: stretch;
+    flex: 1 1 auto;
     gap: 0;
     min-width: 0;
-    padding: .28rem .4rem;
-    border-radius: .35rem;
-    background: color-mix(in srgb, var(--gh-board-line, #e4e1d6) 55%, transparent);
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
 }
 
 .gh-order-card__appointment-main {
     display: flex;
     flex-direction: row;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: start;
-    gap: .25rem .35rem;
+    gap: .2rem .28rem;
     min-width: 0;
 }
 
 .gh-order-card__appointment-label {
     flex: 0 1 auto;
     color: var(--gh-board-muted, #7a7785);
-    font-size: .6875rem;
+    font-size: .625rem;
     font-weight: 650;
-    line-height: 1.25;
+    line-height: 1.2;
     white-space: nowrap;
 }
 
@@ -1019,9 +1102,9 @@ body.hp-driver-sorting {
     flex: 0 1 auto;
     min-width: 0;
     color: var(--gh-board-navy, #101044);
-    font-size: .75rem;
+    font-size: .6875rem;
     font-weight: 700;
-    line-height: 1.25;
+    line-height: 1.2;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1030,18 +1113,24 @@ body.hp-driver-sorting {
 
 .gh-order-card__appointment-tz {
     padding-inline-start: 0;
-    line-height: 1.2;
+    line-height: 1.15;
+}
+
+.gh-order-card__lower > .gh-order-card__meta--2 {
+    flex: 0 1 auto;
+    width: auto;
+    max-width: 100%;
+    grid-template-columns: auto auto;
 }
 
 // Direction-aware [icon][value]: DOM order is icon then value.
-// In LTR icon is on the left; in RTL flex row starts at inline-start (right).
 .gh-order-card__cell {
     display: inline-flex;
     flex-direction: row;
     flex-wrap: nowrap;
     align-items: center;
     justify-content: start;
-    gap: .28rem;
+    gap: .2rem;
     min-width: 0;
     width: 100%;
     padding-block: 0;
@@ -1053,14 +1142,14 @@ body.hp-driver-sorting {
     align-items: center;
     justify-content: center;
     flex: 0 0 auto;
-    width: .9rem;
-    height: .9rem;
+    width: .75rem;
+    height: .75rem;
     color: var(--gh-board-muted, #7a7785);
     line-height: 1;
 }
 
 .gh-order-card__icon i {
-    font-size: .8rem;
+    font-size: .7rem;
     line-height: 1;
 }
 
@@ -1072,9 +1161,9 @@ body.hp-driver-sorting {
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--gh-board-navy, #101044);
-    font-size: .75rem;
+    font-size: .6875rem;
     font-weight: 650;
-    line-height: 1.25;
+    line-height: 1.2;
     text-align: start;
 }
 
@@ -1088,50 +1177,51 @@ body.hp-driver-sorting {
 }
 
 .gh-order-card__meta--2 .gh-order-card__value {
-    font-size: .6875rem;
+    font-size: .625rem;
     font-weight: 600;
     color: var(--gh-board-muted, #7a7785);
 }
 
 .gh-order-card__meta--3 .gh-order-card__value {
-    font-size: .75rem;
+    font-size: .6875rem;
 }
 
 .gh-order-card__actions {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     flex-direction: row;
     align-items: center;
     justify-content: start;
-    gap: .3rem .4rem;
-    // Pin actions to the bottom when the card is stretched to match row peers.
-    margin-block-start: auto;
-    padding-block-start: .35rem;
-    border-top: 1px solid color-mix(in srgb, var(--gh-board-line, #e4e1d6) 85%, transparent);
+    gap: .25rem .35rem;
+    margin-block-start: .05rem;
+    padding-block-start: 0;
+    border-top: 0;
 }
 
 .gh-order-card__action-btns {
     display: inline-flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     flex-direction: row;
     align-items: center;
-    gap: .25rem;
+    gap: .2rem;
     min-width: 0;
-    width: 100%;
+    width: auto;
+    max-width: 100%;
+    overflow-x: auto;
 }
 
 .gh-board-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: .25rem;
-    min-height: 1.7rem;
-    padding: .22rem .5rem;
-    border-radius: .35rem;
+    gap: .18rem;
+    min-height: 1.5rem; // accessible ≥24px
+    padding: .15rem .4rem;
+    border-radius: .3rem;
     border: 1px solid var(--gh-board-navy, #101044);
     background: var(--gh-board-navy, #101044);
     color: #fff !important;
-    font-size: .6875rem;
+    font-size: .625rem;
     font-weight: 650;
     line-height: 1.1;
     text-decoration: none;

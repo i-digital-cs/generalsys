@@ -35,6 +35,7 @@ class GhDriverWorkspaceService
     {
         $cutoff = $this->eligibility->eligibleCutoffUtcSql($now);
 
+        // GH-09 V2: order solely by gh_ops_task_positions (no schedule secondary sort).
         return $this->orderedByPosition(
             GhOrder::query()
                 ->where('pickup_driver_id', (int) $driver->id)
@@ -46,7 +47,7 @@ class GhDriverWorkspaceService
                 }),
             $driver,
             self::LIST_PICKUP
-        )->orderBy('gh_orders.pickup_starts_at');
+        );
     }
 
     /** @return Builder<GhOrder> */
@@ -58,7 +59,7 @@ class GhDriverWorkspaceService
                 ->where('status', GhOrderStatus::DELIVERY),
             $driver,
             self::LIST_DELIVERY
-        )->orderByDesc('gh_orders.invoice_issued_at');
+        );
     }
 
     /**

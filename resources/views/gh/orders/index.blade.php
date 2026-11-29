@@ -131,7 +131,7 @@
                 'groups' => $board['groups'],
                 'role' => 'admin',
                 'sortable' => false,
-                'enableCustomerStacks' => ($board['tab'] ?? '') === 'daily',
+                'enableCustomerGroups' => ($board['tab'] ?? '') === 'daily',
             ])
 
             @include('gh.partials.order-board-pager', [

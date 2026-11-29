@@ -9,6 +9,7 @@ use App\Models\GeneralHouse\GhZone;
 use App\Models\User;
 use App\Models\ValuationAssignment;
 use App\Services\GeneralHouse\Orders\GhDriverWorkspaceService;
+use App\Services\GeneralHouse\Orders\GhOpsGlobalSequenceService;
 use App\Services\GeneralHouse\Orders\GhOrderBoardService;
 use App\Support\AppModule;
 use App\Support\GeneralHouse\GhOrderBoardTab;
@@ -19,8 +20,7 @@ use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
- * GH-10 Board Card Stack (UI) — Admin Daily Movement customer stacks.
- * Distinct from financial GH-10 (credit notes / refunds).
+ * GH-10 compact consecutive customer groups (Admin + Driver Daily).
  */
 class OrderBoardCardStackTest extends TestCase
 {
@@ -38,6 +38,14 @@ class OrderBoardCardStackTest extends TestCase
                 'updated_at' => now(),
             ]);
         }
+        if (! DB::table('gh_ops_global_revisions')->where('id', 1)->exists()) {
+            DB::table('gh_ops_global_revisions')->insert([
+                'id' => 1,
+                'revision' => 0,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
     }
 
     protected function tearDown(): void
@@ -46,85 +54,96 @@ class OrderBoardCardStackTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_customer_stack_units_preserves_relative_order_and_singles(): void
+    public function test_customer_id_groups_gather_non_consecutive_preserving_sequence(): void
     {
         $cards = [
-            ['id' => 1, 'customer_id' => 10, 'customer_name' => 'A', 'reference' => 'R1'],
-            ['id' => 2, 'customer_id' => 20, 'customer_name' => 'B', 'reference' => 'R2'],
-            ['id' => 3, 'customer_id' => 10, 'customer_name' => 'A', 'reference' => 'R3'],
-            ['id' => 4, 'customer_id' => 10, 'customer_name' => 'A', 'reference' => 'R4'],
-            ['id' => 5, 'customer_id' => 30, 'customer_name' => 'C', 'reference' => 'R5'],
+            ['id' => 1, 'customer_id' => 10, 'customer_name' => 'A', 'sequence' => 1, 'address_line' => 'X', 'reference' => 'R1'],
+            ['id' => 2, 'customer_id' => 20, 'customer_name' => 'B', 'sequence' => 2, 'address_line' => 'Y', 'reference' => 'R2'],
+            ['id' => 3, 'customer_id' => 10, 'customer_name' => 'A', 'sequence' => 3, 'address_line' => 'X', 'reference' => 'R3'],
+            ['id' => 4, 'customer_id' => 10, 'customer_name' => 'A', 'sequence' => 4, 'address_line' => 'X', 'reference' => 'R4'],
+            ['id' => 5, 'customer_id' => 30, 'customer_name' => 'C', 'sequence' => 5, 'address_line' => 'Z', 'reference' => 'R5'],
         ];
 
-        $units = GhOrderBoardService::customerStackUnits($cards);
+        $units = GhOrderBoardService::customerIdGroupUnits($cards);
 
         $this->assertCount(3, $units);
-        $this->assertSame('stack', $units[0]['type']);
-        $this->assertSame(10, $units[0]['customer_id']);
+        $this->assertSame('group', $units[0]['type']);
         $this->assertSame([1, 3, 4], array_column($units[0]['cards'], 'id'));
+        $this->assertSame([1, 3, 4], array_column($units[0]['cards'], 'sequence'));
         $this->assertSame('single', $units[1]['type']);
         $this->assertSame(2, $units[1]['cards'][0]['id']);
         $this->assertSame('single', $units[2]['type']);
         $this->assertSame(5, $units[2]['cards'][0]['id']);
     }
 
-    public function test_admin_daily_stacks_multi_order_customer(): void
+    public function test_admin_daily_groups_multi_order_customer(): void
     {
         $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
         $zone = GhZone::factory()->create(['name_en' => 'Marina Stack', 'sort_order' => 1]);
         $customer = GhCustomer::factory()->create(['name_en' => 'Stack Customer', 'name_ar' => 'عميل المكدس']);
 
-        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-000001', '09:00');
-        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-000002', '10:00');
-        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-000003', '11:00');
+        $addr = $this->sharedAddress($customer, $zone);
+        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-000001', '09:00', $addr);
+        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-000002', '10:00', $addr);
+        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-000003', '11:00', $addr);
 
         $adminHtml = $this->actingAs($manager)
             ->withSession(['locale' => 'en'])
             ->get(route('gh.orders.index', ['tab' => 'daily']))
             ->assertOk()
-            ->assertSee('data-gh-card-stack', false)
+            ->assertSee('data-gh-customer-group', false)
             ->assertSee('GH-STK-000001', false)
             ->assertSee('GH-STK-000002', false)
             ->assertSee('GH-STK-000003', false)
-            ->assertSee(__('gh.board.stack_expand'), false)
+            ->assertSee(__('gh.board.group_expand'), false)
             ->getContent();
 
-        $this->assertSame(1, substr_count($adminHtml, 'data-gh-card-stack'));
-        $this->assertStringContainsString('data-stack-count="3"', $adminHtml);
-        $this->assertStringContainsString('is-front', $adminHtml);
-        $this->assertStringContainsString('is-behind', $adminHtml);
-        $this->assertStringContainsString('inert', $adminHtml);
-        $this->assertStringNotContainsString('is-overflow', $adminHtml);
-        $this->assertStringNotContainsString('data-gh-stack-more', $adminHtml);
-        $this->assertStringContainsString('gh-order-card__ref', $adminHtml);
+        $this->assertSame(1, substr_count($adminHtml, 'data-gh-customer-group'));
+        $this->assertStringContainsString('data-group-count="3"', $adminHtml);
+        $this->assertStringContainsString('data-expanded="false"', $adminHtml);
+        $this->assertStringContainsString('data-gh-group-front', $adminHtml);
+        $this->assertStringContainsString('gh-customer-group__peek', $adminHtml);
+        $this->assertStringNotContainsString('data-gh-card-stack', $adminHtml);
+        $this->assertStringNotContainsString('is-behind', $adminHtml);
         $this->assertTrue(
             strpos($adminHtml, 'GH-STK-000001') < strpos($adminHtml, 'GH-STK-000002')
             && strpos($adminHtml, 'GH-STK-000002') < strpos($adminHtml, 'GH-STK-000003')
         );
     }
 
-    public function test_driver_workspace_daily_remains_flat(): void
+    public function test_driver_workspace_daily_uses_compact_groups(): void
     {
+        $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
         $zone = GhZone::factory()->create();
         $customer = GhCustomer::factory()->create();
 
-        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-DRV-01', '09:00');
-        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-DRV-02', '10:00');
+        $addr = $this->sharedAddress($customer, $zone);
+        $o1 = $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-DRV-01', '09:00', $addr);
+        $o2 = $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-DRV-02', '10:00', $addr);
+
+        app(GhOpsGlobalSequenceService::class)->apply($manager, [[
+            'group_key' => 'z'.$zone->id,
+            'tasks' => [
+                ['order_id' => $o1->id, 'task_type' => 'PICKUP'],
+                ['order_id' => $o2->id, 'task_type' => 'PICKUP'],
+            ],
+        ]], 0);
 
         $html = $this->actingAs($driver)
             ->get(route('gh.driver.dashboard', ['tab' => 'daily']))
             ->assertOk()
             ->assertSee('GH-STK-DRV-01', false)
             ->assertSee('GH-STK-DRV-02', false)
+            ->assertSee('data-gh-customer-group', false)
             ->getContent();
 
         $this->assertStringNotContainsString('data-gh-card-stack', $html);
         $this->assertStringContainsString('gh-order-card', $html);
     }
 
-    public function test_customer_care_sees_stacks_on_daily_and_cannot_mutate_sequence(): void
+    public function test_customer_care_sees_groups_on_daily_and_cannot_mutate_sequence(): void
     {
         $care = User::factory()->customerCare()->create();
         ValuationAssignment::query()->create([
@@ -135,21 +154,21 @@ class OrderBoardCardStackTest extends TestCase
         $zone = GhZone::factory()->create();
         $customer = GhCustomer::factory()->create();
 
-        $order = $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-CARE-01', '09:00');
-        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-CARE-02', '10:00');
+        $addr = $this->sharedAddress($customer, $zone);
+        $order = $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-CARE-01', '09:00', $addr);
+        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-CARE-02', '10:00', $addr);
 
         $html = $this->actingAs($care->fresh())
             ->withSession(['locale' => 'en'])
             ->get(route('gh.orders.index', ['tab' => 'daily']))
             ->assertOk()
-            ->assertSee('data-gh-card-stack', false)
+            ->assertSee('data-gh-customer-group', false)
             ->assertSee('GH-STK-CARE-01', false)
             ->getContent();
 
-        $this->assertSame(1, substr_count($html, 'data-gh-card-stack'));
+        $this->assertSame(1, substr_count($html, 'data-gh-customer-group'));
         $this->assertStringNotContainsString('data-gh-sequence-root', $html);
 
-        // Care may browse the board but GH-09 mutate endpoints stay forbidden.
         $this->actingAs($care->fresh())
             ->postJson(route('gh.orders.sequence.apply'), [
                 'driver_user_id' => $driver->id,
@@ -160,7 +179,7 @@ class OrderBoardCardStackTest extends TestCase
             ->assertForbidden();
     }
 
-    public function test_single_order_customer_remains_flat_card(): void
+    public function test_single_order_customer_is_standalone_card(): void
     {
         $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
@@ -175,11 +194,13 @@ class OrderBoardCardStackTest extends TestCase
             ->assertSee('GH-STK-SINGLE1', false)
             ->getContent();
 
+        $this->assertStringNotContainsString('data-gh-customer-group', $html);
+        $this->assertStringNotContainsString('gh-customer-group__peek', $html);
         $this->assertStringNotContainsString('data-gh-card-stack', $html);
         $this->assertStringContainsString('gh-order-card', $html);
     }
 
-    public function test_identical_customer_names_remain_separate_stacks(): void
+    public function test_identical_customer_names_remain_separate_groups(): void
     {
         $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
@@ -195,10 +216,12 @@ class OrderBoardCardStackTest extends TestCase
             'phone' => '+971500000002',
         ]);
 
-        $this->makeDailyOrder($zone, $one, $driver, 'GH-STK-NM-A1', '08:00');
-        $this->makeDailyOrder($zone, $one, $driver, 'GH-STK-NM-A2', '08:30');
-        $this->makeDailyOrder($zone, $two, $driver, 'GH-STK-NM-B1', '09:00');
-        $this->makeDailyOrder($zone, $two, $driver, 'GH-STK-NM-B2', '09:30');
+        $addrOne = $this->sharedAddress($one, $zone);
+        $addrTwo = $this->sharedAddress($two, $zone);
+        $this->makeDailyOrder($zone, $one, $driver, 'GH-STK-NM-A1', '08:00', $addrOne);
+        $this->makeDailyOrder($zone, $one, $driver, 'GH-STK-NM-A2', '08:30', $addrOne);
+        $this->makeDailyOrder($zone, $two, $driver, 'GH-STK-NM-B1', '09:00', $addrTwo);
+        $this->makeDailyOrder($zone, $two, $driver, 'GH-STK-NM-B2', '09:30', $addrTwo);
 
         $html = $this->actingAs($manager)
             ->withSession(['locale' => 'en'])
@@ -206,12 +229,12 @@ class OrderBoardCardStackTest extends TestCase
             ->assertOk()
             ->getContent();
 
-        $this->assertSame(2, substr_count($html, 'data-gh-card-stack'));
-        $this->assertSame(2, substr_count($html, 'data-stack-count="2"'));
+        $this->assertSame(2, substr_count($html, 'data-gh-customer-group'));
+        $this->assertSame(2, substr_count($html, 'data-group-count="2"'));
         $this->assertNotSame($one->id, $two->id);
     }
 
-    public function test_same_customer_different_zones_get_separate_stacks(): void
+    public function test_same_customer_different_zones_get_separate_groups(): void
     {
         $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
@@ -219,10 +242,12 @@ class OrderBoardCardStackTest extends TestCase
         $zoneB = GhZone::factory()->create(['name_en' => 'Zone Beta', 'sort_order' => 2]);
         $customer = GhCustomer::factory()->create(['name_en' => 'Cross Zone Co']);
 
-        $this->makeDailyOrder($zoneA, $customer, $driver, 'GH-STK-ZA-01', '08:00');
-        $this->makeDailyOrder($zoneA, $customer, $driver, 'GH-STK-ZA-02', '08:30');
-        $this->makeDailyOrder($zoneB, $customer, $driver, 'GH-STK-ZB-01', '09:00');
-        $this->makeDailyOrder($zoneB, $customer, $driver, 'GH-STK-ZB-02', '09:30');
+        $addrA = $this->sharedAddress($customer, $zoneA);
+        $addrB = $this->sharedAddress($customer, $zoneB);
+        $this->makeDailyOrder($zoneA, $customer, $driver, 'GH-STK-ZA-01', '08:00', $addrA);
+        $this->makeDailyOrder($zoneA, $customer, $driver, 'GH-STK-ZA-02', '08:30', $addrA);
+        $this->makeDailyOrder($zoneB, $customer, $driver, 'GH-STK-ZB-01', '09:00', $addrB);
+        $this->makeDailyOrder($zoneB, $customer, $driver, 'GH-STK-ZB-02', '09:30', $addrB);
 
         $html = $this->actingAs($manager)
             ->withSession(['locale' => 'en'])
@@ -234,25 +259,27 @@ class OrderBoardCardStackTest extends TestCase
             ->assertSee('GH-STK-ZB-01', false)
             ->getContent();
 
-        $this->assertSame(2, substr_count($html, 'data-gh-card-stack'));
-        $this->assertSame(2, substr_count($html, 'data-stack-count="2"'));
+        $this->assertSame(2, substr_count($html, 'data-gh-customer-group'));
+        $this->assertSame(2, substr_count($html, 'data-group-count="2"'));
         $this->assertGreaterThanOrEqual(2, substr_count($html, 'gh-board-area'));
     }
 
-    public function test_stack_overflow_indicator_when_more_than_four(): void
+    public function test_large_group_shows_all_rows_without_overflow_clip(): void
     {
         $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
         $zone = GhZone::factory()->create();
         $customer = GhCustomer::factory()->create();
 
+        $addr = $this->sharedAddress($customer, $zone);
         foreach (range(1, 6) as $i) {
             $this->makeDailyOrder(
                 $zone,
                 $customer,
                 $driver,
                 sprintf('GH-STK-OVF-%02d', $i),
-                sprintf('%02d:00', 7 + $i)
+                sprintf('%02d:00', 7 + $i),
+                $addr
             );
         }
 
@@ -260,20 +287,18 @@ class OrderBoardCardStackTest extends TestCase
             ->withSession(['locale' => 'en'])
             ->get(route('gh.orders.index', ['tab' => 'daily']))
             ->assertOk()
-            ->assertSee('data-gh-stack-more', false)
-            ->assertSee('+2 more', false)
             ->getContent();
 
-        $this->assertSame(1, substr_count($html, 'data-gh-card-stack'));
-        $this->assertSame(2, substr_count($html, 'is-overflow'));
-        $this->assertStringContainsString('data-stack-count="6"', $html);
-        // Overflow layers remain in markup for expand (all six refs present).
+        $this->assertSame(1, substr_count($html, 'data-gh-customer-group'));
+        $this->assertStringContainsString('data-group-count="6"', $html);
+        $this->assertStringNotContainsString('data-gh-stack-more', $html);
+        $this->assertStringNotContainsString('is-overflow', $html);
         foreach (range(1, 6) as $i) {
             $this->assertStringContainsString(sprintf('GH-STK-OVF-%02d', $i), $html);
         }
     }
 
-    public function test_pagination_and_zone_filter_scope_stacks_to_visible_slice(): void
+    public function test_pagination_and_zone_filter_scope_groups_to_visible_slice(): void
     {
         $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
@@ -281,10 +306,12 @@ class OrderBoardCardStackTest extends TestCase
         $zoneOther = GhZone::factory()->create(['name_en' => 'Other Zone', 'sort_order' => 2]);
         $customer = GhCustomer::factory()->create();
 
-        $this->makeDailyOrder($zoneKeep, $customer, $driver, 'GH-STK-FILT-01', '08:00');
-        $this->makeDailyOrder($zoneKeep, $customer, $driver, 'GH-STK-FILT-02', '08:30');
-        $this->makeDailyOrder($zoneOther, $customer, $driver, 'GH-STK-FILT-03', '09:00');
-        $this->makeDailyOrder($zoneOther, $customer, $driver, 'GH-STK-FILT-04', '09:30');
+        $addrKeep = $this->sharedAddress($customer, $zoneKeep);
+        $addrOther = $this->sharedAddress($customer, $zoneOther);
+        $this->makeDailyOrder($zoneKeep, $customer, $driver, 'GH-STK-FILT-01', '08:00', $addrKeep);
+        $this->makeDailyOrder($zoneKeep, $customer, $driver, 'GH-STK-FILT-02', '08:30', $addrKeep);
+        $this->makeDailyOrder($zoneOther, $customer, $driver, 'GH-STK-FILT-03', '09:00', $addrOther);
+        $this->makeDailyOrder($zoneOther, $customer, $driver, 'GH-STK-FILT-04', '09:30', $addrOther);
 
         $filtered = $this->actingAs($manager)
             ->withSession(['locale' => 'en'])
@@ -294,10 +321,9 @@ class OrderBoardCardStackTest extends TestCase
             ->assertDontSee('GH-STK-FILT-03', false)
             ->getContent();
 
-        $this->assertSame(1, substr_count($filtered, 'data-gh-card-stack'));
-        $this->assertStringContainsString('data-stack-count="2"', $filtered);
+        $this->assertSame(1, substr_count($filtered, 'data-gh-customer-group'));
+        $this->assertStringContainsString('data-group-count="2"', $filtered);
 
-        // Fill beyond one admin page with distinct customers so stacks stay page-local.
         $perPage = GhOrderBoardService::ADMIN_PER_PAGE;
         for ($i = 0; $i < $perPage; $i++) {
             $solo = GhCustomer::factory()->create();
@@ -329,22 +355,23 @@ class OrderBoardCardStackTest extends TestCase
         $this->assertSame([], array_intersect($page1Ids, $page2Ids));
     }
 
-    public function test_other_tabs_and_sequence_mode_do_not_enable_stacks(): void
+    public function test_other_tabs_and_sequence_mode_do_not_enable_groups(): void
     {
         $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
         $zone = GhZone::factory()->create();
         $customer = GhCustomer::factory()->create();
 
-        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-PICK-01', '10:00');
-        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-PICK-02', '11:00');
+        $addr = $this->sharedAddress($customer, $zone);
+        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-PICK-01', '10:00', $addr);
+        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-PICK-02', '11:00', $addr);
 
         $pickup = $this->actingAs($manager)
             ->get(route('gh.orders.index', ['tab' => 'pickup']))
             ->assertOk()
             ->assertSee('GH-STK-PICK-01', false)
             ->getContent();
-        $this->assertStringNotContainsString('data-gh-card-stack', $pickup);
+        $this->assertStringNotContainsString('data-gh-customer-group', $pickup);
 
         $this->actingAs($manager)
             ->get(route('gh.orders.index', [
@@ -362,47 +389,49 @@ class OrderBoardCardStackTest extends TestCase
             ->getContent();
         $this->assertStringContainsString('data-gh-sequence-root', $sequence);
         $this->assertStringContainsString('data-gh-global-mixed', $sequence);
-        $this->assertStringNotContainsString('data-gh-card-stack', $sequence);
+        $this->assertStringNotContainsString('data-gh-customer-group', $sequence);
         $this->assertStringContainsString('data-gh-sortable', $sequence);
         $this->assertGreaterThanOrEqual(2, substr_count($sequence, 'data-sort-item'));
     }
 
-    public function test_arabic_and_english_stack_labels(): void
+    public function test_arabic_and_english_group_labels(): void
     {
         $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
         $zone = GhZone::factory()->create();
         $customer = GhCustomer::factory()->create();
 
-        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-I18N-01', '10:00');
-        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-I18N-02', '11:00');
+        $addr = $this->sharedAddress($customer, $zone);
+        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-I18N-01', '10:00', $addr);
+        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-I18N-02', '11:00', $addr);
 
         $this->actingAs($manager)
             ->withSession(['locale' => 'en'])
             ->get(route('gh.orders.index', ['tab' => 'daily']))
             ->assertOk()
-            ->assertSee('Expand', false)
-            ->assertSee('data-gh-card-stack', false);
+            ->assertSee('Show orders', false)
+            ->assertSee('data-gh-customer-group', false);
 
         $this->actingAs($manager)
             ->withSession(['locale' => 'ar'])
             ->get(route('gh.orders.index', ['tab' => 'daily']))
             ->assertOk()
             ->assertSee('dir="rtl"', false)
-            ->assertSee('توسيع', false)
-            ->assertSee('data-gh-card-stack', false);
+            ->assertSee('عرض الطلبات', false)
+            ->assertSee('data-gh-customer-group', false);
     }
 
-    public function test_present_card_exposes_customer_id_for_stacking(): void
+    public function test_present_card_exposes_customer_and_address_for_grouping(): void
     {
         $driver = User::factory()->driver()->create();
         $zone = GhZone::factory()->create();
         $customer = GhCustomer::factory()->create();
-        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-CID-01', '10:00');
+        $order = $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-CID-01', '10:00');
 
         $board = app(GhOrderBoardService::class)->boardForAdmin(['tab' => GhOrderBoardTab::DAILY_MOVEMENT]);
         $card = $board['groups'][0]['orders'][0];
         $this->assertSame((int) $customer->id, (int) $card['customer_id']);
+        $this->assertSame((int) $order->address_id, (int) $card['address_id']);
     }
 
     private function makeDailyOrder(
@@ -411,8 +440,9 @@ class OrderBoardCardStackTest extends TestCase
         User $driver,
         string $reference,
         string $dubaiTimeHm,
+        ?GhCustomerAddress $address = null,
     ): GhOrder {
-        $address = GhCustomerAddress::factory()->create([
+        $address ??= GhCustomerAddress::factory()->create([
             'customer_id' => $customer->id,
             'zone_id' => $zone->id,
         ]);
@@ -427,6 +457,14 @@ class OrderBoardCardStackTest extends TestCase
             'pickup_driver_id' => $driver->id,
             'pickup_starts_at' => $start,
             'pickup_ends_at' => $start->copy()->addHours(2),
+        ]);
+    }
+
+    private function sharedAddress(GhCustomer $customer, GhZone $zone): GhCustomerAddress
+    {
+        return GhCustomerAddress::factory()->create([
+            'customer_id' => $customer->id,
+            'zone_id' => $zone->id,
         ]);
     }
 }

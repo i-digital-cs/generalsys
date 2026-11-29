@@ -1,61 +1,53 @@
 /**
  * GH Order Board — active stage tab horizontal scroll + mobile filter toggle.
- * GH-10 Board Card Stack — expand/collapse (Admin Daily Movement only).
+ * GH-10 playing-card customer groups — show/hide (Daily Movement).
  */
 import { scrollChildIntoScrollerX } from '../scroll-into-scroller';
 
-function syncStackLayerInteractivity(stack) {
-    const expanded = stack.getAttribute('data-expanded') === 'true';
-    stack.querySelectorAll('.gh-card-stack__layer').forEach((layer) => {
-        const isFront = layer.classList.contains('is-front');
-        const interactive = expanded || isFront;
-        if (interactive) {
-            layer.removeAttribute('inert');
-            layer.removeAttribute('aria-hidden');
-        } else {
-            layer.setAttribute('inert', '');
-            layer.setAttribute('aria-hidden', 'true');
-        }
-    });
+function syncGroupToggleLabels(group, expanded) {
+    const toggle = group.querySelector('[data-gh-group-toggle]');
+    if (! toggle) {
+        return;
+    }
+    const expand = toggle.querySelector('.gh-customer-group__toggle-expand');
+    const collapse = toggle.querySelector('.gh-customer-group__toggle-collapse');
+    toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    if (expand) {
+        expand.classList.toggle('d-none', expanded);
+    }
+    if (collapse) {
+        collapse.classList.toggle('d-none', ! expanded);
+    }
 }
 
-function initCardStacks(root = document) {
-    // Never attach inside GH-09 sequencing roots.
-    root.querySelectorAll('[data-gh-card-stack]').forEach((stack) => {
-        if (stack.closest('[data-gh-sequence-root], [data-gh-sortable]')) {
+function initCustomerGroups(root = document) {
+    root.querySelectorAll('[data-gh-customer-group]').forEach((group) => {
+        if (group.closest('[data-gh-sequence-root], [data-gh-sortable]')) {
             return;
         }
-        if (stack.dataset.stackReady === '1') {
+        if (group.dataset.groupReady === '1') {
             return;
         }
-        stack.dataset.stackReady = '1';
-        const toggle = stack.querySelector('[data-gh-stack-toggle]');
+        group.dataset.groupReady = '1';
+
+        // Reference design: collapsed by default; first card stays visible.
+        if (! group.hasAttribute('data-expanded')) {
+            group.setAttribute('data-expanded', 'false');
+        }
+        syncGroupToggleLabels(group, group.getAttribute('data-expanded') === 'true');
+
+        const toggle = group.querySelector('[data-gh-group-toggle]');
         if (! toggle) {
             return;
         }
-        const expandLabel = toggle.querySelector('[data-gh-stack-label-expand]');
-        const collapseLabel = toggle.querySelector('[data-gh-stack-label-collapse]');
-        const more = stack.querySelector('[data-gh-stack-more]');
-
-        syncStackLayerInteractivity(stack);
 
         toggle.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
-            const expanded = stack.getAttribute('data-expanded') === 'true';
+            const expanded = group.getAttribute('data-expanded') === 'true';
             const next = ! expanded;
-            stack.setAttribute('data-expanded', next ? 'true' : 'false');
-            toggle.setAttribute('aria-expanded', next ? 'true' : 'false');
-            if (expandLabel) {
-                expandLabel.classList.toggle('d-none', next);
-            }
-            if (collapseLabel) {
-                collapseLabel.classList.toggle('d-none', ! next);
-            }
-            if (more) {
-                more.hidden = next;
-            }
-            syncStackLayerInteractivity(stack);
+            group.setAttribute('data-expanded', next ? 'true' : 'false');
+            syncGroupToggleLabels(group, next);
         });
     });
 }
@@ -68,7 +60,6 @@ export function initGhOrderBoard() {
                 return;
             }
 
-            // Scroller-only — never scroll the document/window.
             scrollChildIntoScrollerX(scroller, active, 'center');
         });
     };
@@ -90,5 +81,5 @@ export function initGhOrderBoard() {
         });
     });
 
-    initCardStacks();
+    initCustomerGroups();
 }

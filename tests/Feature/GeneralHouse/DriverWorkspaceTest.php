@@ -312,8 +312,8 @@ class DriverWorkspaceTest extends TestCase
             ->assertJson(['ok' => true]);
 
         $this->assertSame([$second->id, $first->id], $service->dashboard($driver)['actionable_pickups']->pluck('id')->all());
-        $this->assertDatabaseHas('gh_driver_list_positions', ['driver_user_id' => $driver->id, 'list_type' => 'PICKUP', 'order_id' => $second->id, 'position' => 0]);
-        $this->assertDatabaseHas('gh_driver_list_positions', ['driver_user_id' => $driver->id, 'list_type' => 'PICKUP', 'order_id' => $first->id, 'position' => 1]);
+        $this->assertDatabaseHas('gh_ops_task_positions', ['order_id' => $second->id, 'task_type' => 'PICKUP', 'position' => 0]);
+        $this->assertDatabaseHas('gh_ops_task_positions', ['order_id' => $first->id, 'task_type' => 'PICKUP', 'position' => 1]);
     }
 
     public function test_driver_cannot_reorder_and_manager_cannot_cross_assign(): void

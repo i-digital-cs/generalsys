@@ -85,7 +85,7 @@ final class GhOrderBoardService
             }
 
             return match ($tab) {
-                GhOrderBoardTab::DAILY_MOVEMENT => $this->driverDailyMovementQuery($driver)->count(),
+                GhOrderBoardTab::DAILY_MOVEMENT => count($this->driverDailyOrderedOrders($driver)),
                 GhOrderBoardTab::LATER => $this->driverLaterQuery($driver)->count(),
                 GhOrderBoardTab::PICKUP => $this->workspace->actionablePickupsQuery($driver)->count(),
                 GhOrderBoardTab::WORKING => $this->driverWorkingQuery($driver)->count(),
@@ -121,26 +121,55 @@ final class GhOrderBoardService
         $page = max(1, (int) ($filters['page'] ?? 1));
         $perPage = self::ADMIN_PER_PAGE;
         $base = $this->adminQueryForTab($tab, $filters);
+        $with = [
+            'customer',
+            'address.zone',
+            'zone',
+            'pickupDriver',
+            'deliveryDriver',
+            'invoice',
+            'events' => fn ($q) => $q->where('event_type', GhOrderEventType::DELIVERY_READY)
+                ->orderByDesc('id'),
+        ];
+
+        $canOpenSequence = GhOrderAccess::mayOperate(auth()->user())
+            && $tab === GhOrderBoardTab::DAILY_MOVEMENT;
+
+        // GH-09: Admin Daily browse must follow canonical gh_ops order (not schedule).
+        if ($tab === GhOrderBoardTab::DAILY_MOVEMENT) {
+            $ordered = $this->orderCollectionByGlobalSequence(
+                (clone $base)->with($with)->get()
+            );
+            $total = $ordered->count();
+            $pager = $this->pagerMeta($page, $perPage, $total);
+            $slice = $ordered->slice(($pager['page'] - 1) * $perPage, $perPage)->values();
+            $seq = (($pager['page'] - 1) * $perPage) + 1;
+
+            return [
+                'tab' => $tab,
+                'tabs' => $this->tabMeta(null),
+                'groups' => $this->consecutiveZoneGroupsFromOrders($slice, $tab, 'admin', null, $seq),
+                'total' => $total,
+                'role' => 'admin',
+                'sortable' => false,
+                'sequencing_mode' => false,
+                'can_open_sequencing' => $canOpenSequence,
+                'reorder_url' => null,
+                'reorder_driver_user_id' => null,
+                'driver_lanes' => [],
+                'unassigned' => null,
+                'list_type' => null,
+                'pager' => $pager,
+            ];
+        }
 
         $total = (clone $base)->count();
         $pager = $this->pagerMeta($page, $perPage, $total);
 
         $orders = (clone $base)
-            ->with([
-                'customer',
-                'address.zone',
-                'zone',
-                'pickupDriver',
-                'deliveryDriver',
-                'invoice',
-                'events' => fn ($q) => $q->where('event_type', GhOrderEventType::DELIVERY_READY)
-                    ->orderByDesc('id'),
-            ])
+            ->with($with)
             ->forPage($pager['page'], $perPage)
             ->get();
-
-        $canOpenSequence = GhOrderAccess::mayOperate(auth()->user())
-            && $tab === GhOrderBoardTab::DAILY_MOVEMENT;
 
         return [
             'tab' => $tab,
@@ -434,6 +463,27 @@ final class GhOrderBoardService
         // GH-04: Action is administrator-only — never serve that dataset to drivers.
         abort_if(GhOrderBoardTab::isAdminOnly($tab), 403);
 
+        if ($tab === GhOrderBoardTab::DAILY_MOVEMENT) {
+            $flatOrders = collect($this->driverDailyOrderedOrders($driver));
+            $total = $flatOrders->count();
+            $pager = $this->pagerMeta($page, $perPage, $total);
+            $slice = $flatOrders->slice(($pager['page'] - 1) * $perPage, $perPage)->values();
+            $seq = (($pager['page'] - 1) * $perPage) + 1;
+
+            return [
+                'tab' => $tab,
+                'tabs' => $this->tabMeta($driver),
+                'groups' => $this->consecutiveZoneGroupsFromOrders($slice, $tab, 'driver', $driver, $seq),
+                'total' => $total,
+                'role' => 'driver',
+                'sortable' => false,
+                'sequencing_mode' => false,
+                'reorder_url' => null,
+                'read_only' => false,
+                'pager' => $pager,
+            ];
+        }
+
         if (in_array($tab, [GhOrderBoardTab::PICKUP, GhOrderBoardTab::DELIVERY], true)) {
             $listType = $tab === GhOrderBoardTab::DELIVERY
                 ? GhDriverWorkspaceService::LIST_DELIVERY
@@ -448,48 +498,13 @@ final class GhOrderBoardService
             $total = $flatOrders->count();
             $pager = $this->pagerMeta($page, $perPage, $total);
             $slice = $flatOrders->slice(($pager['page'] - 1) * $perPage, $perPage)->values();
-
-            // Rebuild groups from the page slice while keeping route group keys.
-            $groups = [];
             $seq = (($pager['page'] - 1) * $perPage) + 1;
-            $bucket = [];
-            foreach ($slice as $order) {
-                $key = (string) ($order->getAttribute('sequence_group_key') ?: $this->sequences->geographicGroupKey($order));
-                $bucket[$key] ??= [
-                    'key' => $key,
-                    'name' => $order->zone?->localizedName()
-                        ?? $order->address?->zone?->localizedName()
-                        ?? __('gh.board.unassigned_area'),
-                    'sort_order' => 0,
-                    'orders' => [],
-                ];
-                // Prefer group name from full route when available.
-                foreach ($route['groups'] as $rg) {
-                    if ($rg['group_key'] === $key) {
-                        $bucket[$key]['name'] = $rg['name'];
-                        break;
-                    }
-                }
-                $card = $this->presentCard($order, $tab, 'driver', $seq, $driver);
-                $card['geo_label'] = $this->geoLabel($order);
-                $card['routed'] = (bool) $order->getAttribute('sequence_routed');
-                $bucket[$key]['orders'][] = $card;
-                $seq++;
-            }
-            foreach ($bucket as $b) {
-                $groups[] = [
-                    'key' => $b['key'],
-                    'name' => $b['name'],
-                    'sort_order' => $b['sort_order'],
-                    'count' => count($b['orders']),
-                    'orders' => $b['orders'],
-                ];
-            }
 
+            // Consecutive zone sections only — never regroup interleaved zones.
             return [
                 'tab' => $tab,
                 'tabs' => $this->tabMeta($driver),
-                'groups' => $groups,
+                'groups' => $this->consecutiveZoneGroupsFromOrders($slice, $tab, 'driver', $driver, $seq),
                 'total' => $total,
                 'role' => 'driver',
                 'sortable' => false,
@@ -501,17 +516,16 @@ final class GhOrderBoardService
         }
 
         $query = match ($tab) {
-            GhOrderBoardTab::DAILY_MOVEMENT => $this->driverDailyMovementQuery($driver),
             GhOrderBoardTab::LATER => $this->driverLaterQuery($driver),
             GhOrderBoardTab::WORKING => $this->driverWorkingQuery($driver),
             GhOrderBoardTab::COMPLETE => $this->driverCompleteQuery($driver),
-            default => $this->driverDailyMovementQuery($driver),
+            default => $this->driverLaterQuery($driver),
         };
         $total = (clone $query)->count();
         $pager = $this->pagerMeta($page, $perPage, $total);
         $orders = (clone $query)->with($with)->forPage($pager['page'], $perPage)->get();
 
-        // GH-03/09: drivers follow the administrator-defined sequence — no Sortable UI.
+        // Non-actionable tabs: schedule browse only (not the ops route SSOT).
         return [
             'tab' => $tab,
             'tabs' => $this->tabMeta($driver),
@@ -547,28 +561,47 @@ final class GhOrderBoardService
     }
 
     /**
-     * GH-10 Board Card Stack: cluster cards by customer_id preserving relative order.
-     * First-seen customer order follows the existing zone/list sequence.
+     * GH-10: group by customer_id within the current zone/filter slice (non-consecutive OK).
+     * Presentation only — preserves each card's canonical sequence; sorts groups/tasks by sequence.
+     * Singles stay standalone cards (no cream wrapper).
      *
      * @param  list<array<string, mixed>>  $cards
      * @return list<array{type: string, customer_id?: int, customer_name?: string, cards: list<array<string, mixed>>}>
      */
-    public static function customerStackUnits(array $cards): array
+    public static function customerIdGroupUnits(array $cards): array
     {
         $buckets = [];
-        $order = [];
         foreach ($cards as $card) {
             $cid = (int) ($card['customer_id'] ?? 0);
-            if (! array_key_exists($cid, $buckets)) {
-                $order[] = $cid;
-                $buckets[$cid] = [];
-            }
+            $buckets[$cid] ??= [];
             $buckets[$cid][] = $card;
         }
 
+        foreach ($buckets as $cid => $group) {
+            usort($group, static function (array $a, array $b): int {
+                $sa = (int) ($a['sequence'] ?? PHP_INT_MAX);
+                $sb = (int) ($b['sequence'] ?? PHP_INT_MAX);
+                if ($sa !== $sb) {
+                    return $sa <=> $sb;
+                }
+
+                return (int) ($a['id'] ?? 0) <=> (int) ($b['id'] ?? 0);
+            });
+            $buckets[$cid] = $group;
+        }
+
+        uasort($buckets, static function (array $a, array $b): int {
+            $sa = (int) ($a[0]['sequence'] ?? PHP_INT_MAX);
+            $sb = (int) ($b[0]['sequence'] ?? PHP_INT_MAX);
+            if ($sa !== $sb) {
+                return $sa <=> $sb;
+            }
+
+            return (int) ($a[0]['id'] ?? 0) <=> (int) ($b[0]['id'] ?? 0);
+        });
+
         $units = [];
-        foreach ($order as $cid) {
-            $group = $buckets[$cid];
+        foreach ($buckets as $cid => $group) {
             if (count($group) === 1) {
                 $units[] = [
                     'type' => 'single',
@@ -578,14 +611,146 @@ final class GhOrderBoardService
                 continue;
             }
             $units[] = [
-                'type' => 'stack',
-                'customer_id' => $cid,
+                'type' => 'group',
+                'customer_id' => (int) $cid,
                 'customer_name' => (string) ($group[0]['customer_name'] ?? '—'),
                 'cards' => $group,
             ];
         }
 
         return $units;
+    }
+
+    /**
+     * @deprecated Use customerIdGroupUnits().
+     *
+     * @param  list<array<string, mixed>>  $cards
+     * @return list<array{type: string, customer_id?: int, customer_name?: string, cards: list<array<string, mixed>>}>
+     */
+    public static function consecutiveCustomerGroupUnits(array $cards): array
+    {
+        return self::customerIdGroupUnits($cards);
+    }
+
+    /**
+     * Sort a Daily Movement collection by canonical gh_ops flat order.
+     * Orders absent from the sequence keep relative id order after sequenced ones.
+     *
+     * @param  Collection<int, GhOrder>  $orders
+     * @return Collection<int, GhOrder>
+     */
+    private function orderCollectionByGlobalSequence(Collection $orders): Collection
+    {
+        $rank = [];
+        foreach ($this->globalSequence->flatTaskKeys() as $i => $key) {
+            $oid = (int) explode(':', (string) $key, 2)[0];
+            if ($oid < 1) {
+                continue;
+            }
+            $rank[$oid] = min($rank[$oid] ?? PHP_INT_MAX, $i);
+        }
+
+        return $orders
+            ->sort(function (GhOrder $a, GhOrder $b) use ($rank) {
+                $ra = $rank[(int) $a->id] ?? PHP_INT_MAX;
+                $rb = $rank[(int) $b->id] ?? PHP_INT_MAX;
+                if ($ra !== $rb) {
+                    return $ra <=> $rb;
+                }
+
+                return (int) $a->id <=> (int) $b->id;
+            })
+            ->values();
+    }
+
+    /**
+     * @deprecated Use customerIdGroupUnits().
+     *
+     * @param  list<array<string, mixed>>  $cards
+     * @return list<array{type: string, customer_id?: int, customer_name?: string, cards: list<array<string, mixed>>}>
+     */
+    public static function customerStackUnits(array $cards): array
+    {
+        return self::customerIdGroupUnits($cards);
+    }
+
+    /**
+     * Driver Daily: mixed PICKUP+DELIVERY subsequence of gh_ops global order, business-day scoped.
+     *
+     * @return list<GhOrder>
+     */
+    private function driverDailyOrderedOrders(User $driver): array
+    {
+        [$startUtc, $endUtc] = $this->eligibility->businessDayUtcBounds();
+        $out = [];
+        foreach ($this->globalSequence->projectMixedForDriver($driver) as $row) {
+            /** @var GhOrder $order */
+            $order = $row['order'];
+            if (! $this->orderTouchesBusinessDay($order, $startUtc, $endUtc)) {
+                continue;
+            }
+            $order->setAttribute('sequence_task_type', (string) $row['task_type']);
+            $order->setAttribute('sequence_task_key', (string) $row['task_key']);
+            $out[] = $order;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Build zone sections as consecutive runs of the input order (no regroup / no zone.sort_order).
+     *
+     * @param  Collection<int, GhOrder>  $orders
+     * @return list<array{key: string, name: string, sort_order: int, count: int, orders: list<array<string, mixed>>}>
+     */
+    private function consecutiveZoneGroupsFromOrders(
+        Collection $orders,
+        string $tab,
+        string $role,
+        ?User $viewer,
+        int $sequenceStart = 1,
+    ): array {
+        $groups = [];
+        $current = null;
+        $seq = $sequenceStart;
+
+        foreach ($orders as $order) {
+            $zone = $order->zone ?? $order->address?->zone;
+            $key = $zone !== null ? 'z'.$zone->id : self::FALLBACK_AREA_KEY;
+            $name = $zone !== null
+                ? $zone->localizedName()
+                : __('gh.board.unassigned_area');
+
+            if ($current === null || $current['key'] !== $key) {
+                if ($current !== null) {
+                    $current['count'] = count($current['orders']);
+                    $groups[] = $current;
+                }
+                $current = [
+                    'key' => $key,
+                    'name' => $name,
+                    'sort_order' => 0,
+                    'orders' => [],
+                ];
+            }
+
+            $card = $this->presentCard($order, $tab, $role, $seq, $viewer);
+            $taskTypeAttr = $order->getAttribute('sequence_task_type');
+            if (is_string($taskTypeAttr) && $taskTypeAttr !== '') {
+                $card['task_type'] = strtolower($taskTypeAttr) === 'delivery' ? 'delivery' : 'pickup';
+                $card['ops_task_type'] = strtoupper($taskTypeAttr);
+            }
+            $card['geo_label'] = $this->geoLabel($order);
+            $current['orders'][] = $card;
+            $seq++;
+        }
+
+        if ($current !== null) {
+            $current['count'] = count($current['orders']);
+            $groups[] = $current;
+        }
+
+        return $groups;
     }
 
     /**
@@ -599,8 +764,8 @@ final class GhOrderBoardService
         bool $preserveInputOrder = false,
         ?User $viewer = null,
     ): array {
-        // Driver pickup/delivery lists are ordered by gh_driver_list_positions — do not
-        // re-sort by schedule or drag persistence will appear to "not stick" after reload.
+        // Browse tabs may schedule-sort. Actionable driver routes use consecutiveZoneGroupsFromOrders
+        // / effectiveRoute instead — never call this with ops-sequence lists unless preserveInputOrder.
         $sorted = $preserveInputOrder ? $orders->values() : $this->sortOrdersForTab($orders, $tab);
         $buckets = [];
 
@@ -780,6 +945,7 @@ final class GhOrderBoardService
             'customer_id' => (int) ($order->customer_id ?? 0),
             'customer_name' => $order->customer?->localizedName() ?? '—',
             'customer_phone' => $order->customer?->phone,
+            'address_id' => (int) ($order->address_id ?? $addr?->id ?? 0),
             'address_line' => $addressLine,
             // Compact board date (d/m) keeps 4-col cells readable; full date in title/tooltip.
             'scheduled_date' => $stageScheduled['short'],
