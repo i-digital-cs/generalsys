@@ -13,6 +13,7 @@ use App\Models\GeneralHouse\GhZone;
 use App\Models\User;
 use App\Services\GeneralHouse\Invoices\GhInvoiceIssuanceService;
 use App\Services\GeneralHouse\Invoices\GhInvoiceService;
+use App\Services\GeneralHouse\Orders\GhOrderAcceptanceService;
 use App\Support\GeneralHouse\GhCustomerType;
 use App\Support\GeneralHouse\GhInvoiceStatus;
 use App\Support\GeneralHouse\GhMinOrderOverrideType;
@@ -70,8 +71,11 @@ class InvoiceTest extends TestCase
         ])->assertRedirect();
 
         $order = GhOrder::query()->firstOrFail();
-        $this->assertSame(GhOrderStatus::PICKUP, $order->status);
+        $this->assertSame(GhOrderStatus::ACTION, $order->status);
         $this->assertSame(0, $order->lines()->count());
+        $this->actingAs($manager)->post(route('gh.orders.accept', $order))->assertRedirect();
+        app(GhOrderAcceptanceService::class)
+            ->completePendingArrangement([(string) $order->id.':PICKUP'], $manager);
 
         $this->actingAs($driver)->post(route('gh.orders.confirm-pickup', $order), [
             'notes' => 'package',

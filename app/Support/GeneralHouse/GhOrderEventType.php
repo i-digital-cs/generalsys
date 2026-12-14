@@ -24,6 +24,12 @@ final class GhOrderEventType
 
     public const PICKUP_WINDOW_CHANGED = 'PICKUP_WINDOW_CHANGED';
 
+    public const ACTION_PROMOTED = 'ACTION_PROMOTED';
+
+    public const ORDER_ACCEPTED = 'ORDER_ACCEPTED';
+
+    public const ARRANGEMENT_SEQUENCED = 'ARRANGEMENT_SEQUENCED';
+
     public const PICKUP_PROMOTED = 'PICKUP_PROMOTED';
 
     public const PICKUP_CONFIRMED = 'PICKUP_CONFIRMED';

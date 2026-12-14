@@ -17,6 +17,7 @@ use App\Services\GeneralHouse\Catalog\GhPricingResolver;
 use App\Services\GeneralHouse\Invoices\GhInvoiceIssuanceService;
 use App\Services\GeneralHouse\Invoices\GhInvoiceService;
 use App\Services\GeneralHouse\Orders\GhDriverWorkspaceService;
+use App\Services\GeneralHouse\Orders\GhOrderAcceptanceService;
 use App\Services\GeneralHouse\Orders\GhOrderStateService;
 use App\Support\GeneralHouse\GhAttemptReason;
 use App\Support\GeneralHouse\GhCatalogStatus;
@@ -239,14 +240,22 @@ class DriverWorkspaceTest extends TestCase
                 'delivery_driver_id' => $delivery->id,
             ]);
 
-            foreach (['daily', 'all', 'later', 'pickup', 'working', 'delivery', 'complete'] as $tab) {
+            foreach (['daily', 'all', 'pickup', 'delivery', 'complete'] as $tab) {
                 $this->actingAs($pickup)
                     ->get(route('gh.driver.dashboard', ['tab' => $tab]))
                     ->assertOk();
             }
+            foreach (['later', 'working'] as $hidden) {
+                $this->actingAs($pickup)
+                    ->get(route('gh.driver.dashboard', ['tab' => $hidden]))
+                    ->assertRedirect(route('gh.driver.dashboard', ['tab' => 'daily']));
+            }
             $this->actingAs($pickup)
                 ->get(route('gh.driver.dashboard', ['tab' => 'actions']))
-                ->assertForbidden();
+                ->assertOk();
+            $this->actingAs($pickup)
+                ->get(route('gh.driver.dashboard', ['tab' => 'attention']))
+                ->assertRedirect(route('gh.driver.dashboard', ['tab' => 'pickup']));
         } finally {
             Model::preventLazyLoading(false);
         }
@@ -273,24 +282,20 @@ class DriverWorkspaceTest extends TestCase
         $data = app(GhDriverWorkspaceService::class)->dashboard($driver);
 
         $actionable = $data['actionable_pickups']->pluck('id')->all();
-        $this->assertContains($near->id, $actionable);
+        $this->assertNotContains($near->id, $actionable);
         $this->assertContains($overdue->id, $actionable);
         $this->assertNotContains($far->id, $actionable);
-        // Tomorrow 07:00 Dubai is < 24h away but on a future calendar date — not actionable yet.
         $this->assertNotContains($tomorrow->id, $actionable);
         $this->assertSame([$tomorrow->id, $far->id], $data['upcoming_pickups']->pluck('id')->all());
 
         $this->actingAs($driver)->get(route('gh.driver.dashboard', ['tab' => 'pickup']))
             ->assertOk()
-            ->assertSee('data-order-id="'.$near->id.'"', false)
+            ->assertDontSee('data-order-id="'.$near->id.'"', false)
             ->assertDontSee('data-order-id="'.$tomorrow->id.'"', false)
             ->assertDontSee('data-order-id="'.$far->id.'"', false);
 
         $this->actingAs($driver)->get(route('gh.driver.dashboard', ['tab' => 'later']))
-            ->assertOk()
-            ->assertSee('data-order-id="'.$tomorrow->id.'"', false)
-            ->assertSee('data-order-id="'.$far->id.'"', false)
-            ->assertSee($far->reference, false);
+            ->assertRedirect(route('gh.driver.dashboard', ['tab' => 'daily']));
     }
 
     public function test_manager_reorder_persists_and_driver_dashboard_honours_positions(): void
@@ -385,6 +390,13 @@ class DriverWorkspaceTest extends TestCase
         $this->actingAs($driver)->get(route('gh.driver.pickup', $order))
             ->assertOk()
             ->assertDontSee('gh-pickup-picker', false)
+            ->assertDontSee('gh-driver-pickup-form', false);
+        $this->assertSame(GhOrderStatus::ACTION, $order->fresh()->status);
+        $this->actingAs($driver)->post(route('gh.orders.accept', $order))->assertRedirect();
+        app(GhOrderAcceptanceService::class)
+            ->completePendingArrangement([(string) $order->id.':PICKUP'], $driver);
+        $this->actingAs($driver)->get(route('gh.driver.pickup', $order))
+            ->assertOk()
             ->assertSee('gh-driver-pickup-form', false);
         $this->assertSame(GhOrderStatus::PICKUP, $order->fresh()->status);
         $this->assertSame(0, $customer->contracts()->count());

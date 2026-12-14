@@ -33,18 +33,13 @@ class GhDriverWorkspaceService
      */
     public function actionablePickupsQuery(User $driver, ?Carbon $now = null): Builder
     {
-        $cutoff = $this->eligibility->eligibleCutoffUtcSql($now);
+        unset($now);
 
         // GH-09 V2: order solely by gh_ops_task_positions (no schedule secondary sort).
         return $this->orderedByPosition(
             GhOrder::query()
                 ->where('pickup_driver_id', (int) $driver->id)
-                ->where(function (Builder $q) use ($cutoff) {
-                    $q->where('status', GhOrderStatus::PICKUP)
-                        ->orWhere(function (Builder $later) use ($cutoff) {
-                            $later->where('status', GhOrderStatus::LATER)->where('pickup_starts_at', '<', $cutoff);
-                        });
-                }),
+                ->where('status', GhOrderStatus::PICKUP),
             $driver,
             self::LIST_PICKUP
         );
@@ -199,10 +194,14 @@ class GhDriverWorkspaceService
     /** Human-readable reason a pickup cannot be confirmed yet (null when it can). */
     public function pickupUnavailableNotice(GhOrder $order, string $displayTz): ?string
     {
+        if ($order->status === GhOrderStatus::PICKUP
+            && app(GhOrderAcceptanceService::class)->isPendingArrangement($order)) {
+            return __('gh.errors.pickup_pending_arrangement');
+        }
         if ($order->status === GhOrderStatus::PICKUP) {
             return null;
         }
-        if ($order->status === GhOrderStatus::LATER) {
+        if (in_array($order->status, [GhOrderStatus::LATER, GhOrderStatus::ACTION], true)) {
             return __('gh.orders.pickup_not_eligible', [
                 'date' => $order->pickup_starts_at?->timezone($displayTz)->translatedFormat('Y-m-d') ?? '—',
                 'time' => $order->pickup_starts_at?->timezone($displayTz)->translatedFormat('Y-m-d H:i') ?? '—',

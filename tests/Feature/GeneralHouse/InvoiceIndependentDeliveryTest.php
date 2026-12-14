@@ -375,17 +375,20 @@ class InvoiceIndependentDeliveryTest extends TestCase
         $daily = app(GhOrderBoardService::class)->boardForAdmin(['tab' => GhOrderBoardTab::DAILY_MOVEMENT]);
         $this->assertSame(GhOrderBoardTab::DAILY_MOVEMENT, $daily['tab']);
         $dailyIds = collect($daily['groups'])->flatMap(fn ($g) => collect($g['orders'])->pluck('id'))->all();
-        $this->assertContains((int) $today->id, $dailyIds);
+        $this->assertNotContains((int) $today->id, $dailyIds);
         $this->assertNotContains((int) $future->id, $dailyIds);
+        $action = app(GhOrderBoardService::class)->boardForAdmin(['tab' => GhOrderBoardTab::ACTIONS]);
+        $actionIds = collect($action['groups'])->flatMap(fn ($g) => collect($g['orders'])->pluck('id'))->all();
+        $this->assertContains((int) $today->id, $actionIds);
 
         $later = app(GhOrderBoardService::class)->boardForAdmin(['tab' => GhOrderBoardTab::LATER]);
         $laterIds = collect($later['groups'])->flatMap(fn ($g) => collect($g['orders'])->pluck('id'))->all();
         $this->assertContains((int) $future->id, $laterIds);
 
         $this->actingAs($manager)
-            ->get(route('gh.orders.index', ['tab' => 'daily', 'q' => '0501111222']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'q' => '0501111222', 'ops_driver_id' => $driver->id]))
             ->assertOk()
-            ->assertSee($today->reference, false);
+            ->assertDontSee($today->reference, false);
 
         $this->actingAs($manager)
             ->get(route('gh.orders.index', ['tab' => 'later', 'q' => 'Searchable']))

@@ -546,7 +546,7 @@ class AdminOrderDeletionTest extends TestCase
 
         // Drop the "order deleted" flash (it names the reference) so only the list itself is asserted.
         $this->flushSession();
-        $this->actingAs($manager)->get(route('gh.orders.index', ['tab' => 'all']))->assertOk()
+        $this->actingAs($manager)->get(route('gh.orders.index', ['tab' => 'pickup']))->assertOk()
             ->assertDontSee($pickup->reference, false)->assertSee($keeper->reference, false);
         $this->actingAs($manager)->get(route('gh.orders.show', $pickup))->assertNotFound();
         $this->actingAs($driver)->get(route('gh.driver.pickup', $pickup))->assertNotFound();
@@ -576,7 +576,7 @@ class AdminOrderDeletionTest extends TestCase
         $this->assertSame(1, $states->promoteEligibleLaterOrders());
         $this->artisan('gh:promote-pickup-eligible')->assertSuccessful();
 
-        $this->assertSame(GhOrderStatus::PICKUP, $due->fresh()->status);
+        $this->assertSame(GhOrderStatus::ACTION, $due->fresh()->status);
         $trashed = GhOrder::withTrashed()->findOrFail($deleted->id);
         $this->assertSame(GhOrderStatus::LATER, $trashed->status);
         $this->assertSame(0, GhOrderEvent::query()->where('order_id', $deleted->id)

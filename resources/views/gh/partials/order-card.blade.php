@@ -4,6 +4,7 @@
     $role = $role ?? 'driver';
     $statusModifier = match ($card['status']) {
         'LATER' => 'later',
+        'ACTION' => 'action',
         'PICKUP' => 'pickup',
         'WORKING' => 'working',
         'DELIVERY' => 'delivery',
@@ -35,7 +36,7 @@
     };
 @endphp
 <article
-    class="gh-order-card {{ ! empty($card['overdue']) ? 'is-overdue' : '' }} {{ ! empty($card['read_only']) ? 'is-readonly' : '' }} {{ $hideSharedIdentity ? 'gh-order-card--in-group' : '' }}"
+    class="gh-order-card {{ ! empty($card['overdue']) ? 'is-overdue' : '' }} {{ ! empty($card['read_only']) ? 'is-readonly' : '' }} {{ $hideSharedIdentity ? 'gh-order-card--in-group' : '' }} {{ ! empty($card['pending_arrangement']) ? 'is-pending-arrangement' : '' }}"
     data-order-id="{{ $card['id'] }}"
     data-gh-order-card
 >
@@ -44,6 +45,9 @@
         <a href="{{ $card['href'] }}" class="gh-order-card__ref num-ltr">{{ $card['reference'] }}</a>
         <div class="gh-order-card__badges">
             <span class="gh-order-card__badge gh-status-badge gh-status-badge--{{ $statusModifier }}">{{ $card['status_label'] }}</span>
+            @if (! empty($card['pending_arrangement']))
+                <span class="gh-order-card__badge gh-pending-arrangement-badge">{{ $card['pending_arrangement_label'] ?? __('gh.board.pending_arrangement') }}</span>
+            @endif
             @include('gh.partials.order-warning-badges', [
                 'warnings' => $card['warnings'] ?? [],
                 'compact' => true,
@@ -108,6 +112,12 @@
 
     <footer class="gh-order-card__actions">
         <div class="gh-order-card__action-btns">
+            @if (! empty($card['can_accept']) && ! empty($card['accept_url']))
+                <form method="post" action="{{ $card['accept_url'] }}" class="d-inline">
+                    @csrf
+                    <button type="submit" class="gh-board-btn">{{ __('gh.board.accept_order') }}</button>
+                </form>
+            @endif
             @if ($canExecute)
                 @php
                     $taskType = (string) ($card['task_type'] ?? 'pickup');

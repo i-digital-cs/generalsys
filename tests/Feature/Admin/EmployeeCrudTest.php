@@ -807,4 +807,101 @@ class EmployeeCrudTest extends TestCase
             ->assertSee('Alpha Lead')
             ->assertSee('Beta Lead');
     }
+
+    public function test_manager_list_shows_active_and_inactive_customer_care_and_search_finds_them(): void
+    {
+        $active = User::factory()->customerCare()->create(['name_en' => 'Care Visible Active']);
+        $active->profile()->create(['employee_code' => 'EMP-CARE1']);
+        $inactive = User::factory()->customerCare()->inactive()->create(['name_en' => 'Care Visible Inactive']);
+        $inactive->profile()->create(['employee_code' => 'EMP-CARE2']);
+        User::factory()->employee()->create(['name_en' => 'Other Staff']);
+
+        $this->withSession(['locale' => 'en'])->actingAs($this->manager)
+            ->get(route('admin.employees.index'))
+            ->assertOk()
+            ->assertSee('Care Visible Active')
+            ->assertSee('Care Visible Inactive')
+            ->assertSee(route('admin.employees.edit', $active), false)
+            ->assertSee(route('admin.employees.edit', $inactive), false);
+
+        $this->withSession(['locale' => 'en'])->actingAs($this->manager)
+            ->get(route('admin.employees.index', ['status' => 'ACTIVE']))
+            ->assertOk()
+            ->assertSee('Care Visible Active')
+            ->assertDontSee('Care Visible Inactive');
+
+        $this->withSession(['locale' => 'en'])->actingAs($this->manager)
+            ->get(route('admin.employees.index', ['status' => 'INACTIVE']))
+            ->assertOk()
+            ->assertSee('Care Visible Inactive')
+            ->assertDontSee('Care Visible Active');
+
+        $this->withSession(['locale' => 'en'])->actingAs($this->manager)
+            ->get(route('admin.employees.index', ['q' => 'Care Visible Active']))
+            ->assertOk()
+            ->assertSee('Care Visible Active')
+            ->assertDontSee('Care Visible Inactive');
+
+        $this->withSession(['locale' => 'en'])->actingAs($this->manager)
+            ->get(route('admin.employees.index', ['q' => 'EMP-CARE2']))
+            ->assertOk()
+            ->assertSee('Care Visible Inactive')
+            ->assertDontSee('Care Visible Active');
+    }
+
+    public function test_assistant_employee_list_still_excludes_customer_care(): void
+    {
+        $assistant = User::factory()->assistant()->create();
+        $care = User::factory()->customerCare()->create(['name_en' => 'Hidden Care Staff']);
+        $care->profile()->create(['employee_code' => 'EMP-CARE3']);
+
+        $this->withSession(['locale' => 'en'])->actingAs($assistant)
+            ->get(route('admin.employees.index'))
+            ->assertOk()
+            ->assertDontSee('Hidden Care Staff');
+
+        $this->actingAs($assistant)
+            ->get(route('admin.employees.edit', $care))
+            ->assertForbidden();
+    }
+
+    public function test_manager_create_and_update_redirects_keep_customer_care_visible(): void
+    {
+        $payload = $this->validPayload([
+            'role' => User::ROLE_CUSTOMER_CARE,
+            'name_en' => 'Created Care Staff',
+            'email' => 'created.care@hrpro.test',
+            'team_leader_ids' => [],
+        ]);
+
+        $this->actingAs($this->manager)
+            ->post(route('admin.employees.store'), $payload)
+            ->assertRedirect(route('admin.employees.index'));
+
+        $care = User::where('email', 'created.care@hrpro.test')->firstOrFail();
+        $this->assertSame(User::ROLE_CUSTOMER_CARE, $care->role);
+
+        $this->withSession(['locale' => 'en'])->actingAs($this->manager)
+            ->get(route('admin.employees.index'))
+            ->assertOk()
+            ->assertSee('Created Care Staff')
+            ->assertSee(route('admin.employees.edit', $care), false);
+
+        $this->actingAs($this->manager)
+            ->put(route('admin.employees.update', $care), $this->validPayload([
+                'role' => User::ROLE_CUSTOMER_CARE,
+                'name_en' => 'Updated Care Staff',
+                'email' => 'created.care@hrpro.test',
+                'password' => '',
+                'team_leader_ids' => [],
+                'status' => 'ACTIVE',
+            ]))
+            ->assertRedirect(route('admin.employees.index'));
+
+        $this->withSession(['locale' => 'en'])->actingAs($this->manager)
+            ->get(route('admin.employees.index'))
+            ->assertOk()
+            ->assertSee('Updated Care Staff')
+            ->assertSee(route('admin.employees.edit', $care->fresh()), false);
+    }
 }

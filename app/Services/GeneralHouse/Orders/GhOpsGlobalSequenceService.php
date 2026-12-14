@@ -25,6 +25,8 @@ class GhOpsGlobalSequenceService
 
     public function __construct(
         private readonly GhPickupEligibilityService $eligibility,
+        private readonly GhDailyMovementEligibility $dailyEligibility,
+        private readonly GhOrderAcceptanceService $acceptance,
     ) {}
 
     public function geographicGroupKey(GhOrder $order): string
@@ -64,17 +66,9 @@ class GhOpsGlobalSequenceService
      */
     public function eligibleTasks(): Collection
     {
-        $cutoff = $this->eligibility->eligibleCutoffUtcSql();
-
         $pickups = GhOrder::query()
-            ->with(['customer', 'address.zone', 'zone', 'pickupDriver', 'deliveryDriver', 'invoice'])
-            ->where(function ($q) use ($cutoff) {
-                $q->where('status', GhOrderStatus::PICKUP)
-                    ->orWhere(function ($later) use ($cutoff) {
-                        $later->where('status', GhOrderStatus::LATER)
-                            ->where('pickup_starts_at', '<', $cutoff);
-                    });
-            })
+            ->with(['customer', 'address.zone', 'zone', 'pickupDriver', 'deliveryDriver', 'invoice', 'acceptance'])
+            ->where('status', GhOrderStatus::PICKUP)
             ->get();
 
         $deliveries = GhOrder::query()
@@ -110,6 +104,18 @@ class GhOpsGlobalSequenceService
     }
 
     /**
+     * Daily Movement projection of the canonical operational set.
+     *
+     * @return Collection<string, array{order: GhOrder, task_type: string, driver_user_id: ?int, group_key: string, task_key: string}>
+     */
+    public function dailyMovementTasks(): Collection
+    {
+        return $this->eligibleTasks()->filter(
+            fn (array $meta) => $this->dailyEligibility->isEligible($meta['order'])
+        );
+    }
+
+    /**
      * Canonical flat task keys in Manager order (eligible only; missing stored rows append by id).
      *
      * @return list<string>
@@ -133,13 +139,18 @@ class GhOpsGlobalSequenceService
             $ordered[] = $key;
             $seen[$key] = true;
         }
+        $pending = [];
+        foreach ($this->acceptance->pendingPickupOrderIds() as $orderId) {
+            $key = GhOpsTaskType::key($orderId, GhOpsTaskType::PICKUP);
+            if (isset($eligible[$key]) && ! isset($seen[$key])) {
+                $pending[] = $key;
+                $seen[$key] = true;
+            }
+        }
         $missing = array_values(array_diff($eligibleKeys, array_keys($seen)));
         sort($missing, SORT_STRING);
-        foreach ($missing as $key) {
-            $ordered[] = $key;
-        }
 
-        return $ordered;
+        return array_values(array_merge($pending, $ordered, $missing));
     }
 
     /**
@@ -152,7 +163,35 @@ class GhOpsGlobalSequenceService
      */
     public function effectiveGlobal(?User $actor = null, ?int $filterDriverUserId = null): array
     {
-        $eligible = $this->eligibleTasks();
+        return $this->effectiveFromEligible($this->eligibleTasks(), $actor, $filterDriverUserId);
+    }
+
+    /**
+     * Daily Movement sequence: today's Dubai eligible tasks in canonical relative order.
+     *
+     * @return array{
+     *   revision: int,
+     *   undo_available: bool,
+     *   flat_task_keys: list<string>,
+     *   groups: list<array{group_key: string, name: string, tasks: list<array<string, mixed>>}>
+     * }
+     */
+    public function effectiveDailyGlobal(?User $actor = null, ?int $filterDriverUserId = null): array
+    {
+        return $this->effectiveFromEligible($this->dailyMovementTasks(), $actor, $filterDriverUserId);
+    }
+
+    /**
+     * @param  Collection<string, array<string, mixed>>  $eligible
+     * @return array{
+     *   revision: int,
+     *   undo_available: bool,
+     *   flat_task_keys: list<string>,
+     *   groups: list<array{group_key: string, name: string, tasks: list<array<string, mixed>>}>
+     * }
+     */
+    private function effectiveFromEligible(Collection $eligible, ?User $actor, ?int $filterDriverUserId): array
+    {
         $flat = $this->flatTaskKeys($eligible);
 
         if ($filterDriverUserId !== null && $filterDriverUserId > 0) {
@@ -278,14 +317,19 @@ class GhOpsGlobalSequenceService
         ?int $expectedRevision,
         ?int $filterDriverUserId = null,
         ?string $filterTaskType = null,
+        array $arrangedPendingKeys = [],
     ): array {
         if (! GhOrderAccess::mayReorderDriverLists($actor)) {
             throw new AuthorizationException;
         }
+        if ($actor->isDriver()) {
+            $filterDriverUserId = (int) $actor->id;
+        }
 
         $filterTaskType = $filterTaskType !== null ? $this->assertTaskType($filterTaskType) : null;
+        $arrangedPendingKeys = array_values(array_unique(array_map('strval', $arrangedPendingKeys)));
 
-        return DB::transaction(function () use ($actor, $groups, $expectedRevision, $filterDriverUserId, $filterTaskType) {
+        return DB::transaction(function () use ($actor, $groups, $expectedRevision, $filterDriverUserId, $filterTaskType, $arrangedPendingKeys) {
             $this->lockRevision();
             $currentRev = $this->currentRevision();
             if ($expectedRevision !== null && (int) $expectedRevision !== $currentRev) {
@@ -293,6 +337,16 @@ class GhOpsGlobalSequenceService
             }
 
             $eligible = $this->eligibleTasks();
+            $dailyMembership = ($filterDriverUserId !== null && $filterDriverUserId > 0 && $filterTaskType === null)
+                || $actor->isDriver();
+            $membershipSource = $dailyMembership ? $this->dailyMovementTasks() : $eligible;
+            $pendingKeys = [];
+            foreach ($this->acceptance->pendingPickupOrderIds() as $pendingId) {
+                $pk = GhOpsTaskType::key($pendingId, GhOpsTaskType::PICKUP);
+                if (isset($membershipSource[$pk])) {
+                    $pendingKeys[] = $pk;
+                }
+            }
             $normalized = $this->normalizeGroupsPayload($groups);
             $submittedKeys = [];
             foreach ($normalized as $g) {
@@ -306,12 +360,28 @@ class GhOpsGlobalSequenceService
                 ]);
             }
 
-            $globalFlat = $this->flatTaskKeys($eligible);
+            foreach ($arrangedPendingKeys as $arrangedKey) {
+                if (! in_array($arrangedKey, $submittedKeys, true)) {
+                    throw ValidationException::withMessages([
+                        'groups' => [__('gh.driver.reorder_invalid')],
+                    ]);
+                }
+            }
+            $stillPending = array_values(array_diff($pendingKeys, $arrangedPendingKeys));
+            $membershipEligible = $membershipSource->except($stillPending);
+            $writeEligible = $eligible->except($stillPending);
+            $globalFlat = array_values(array_filter(
+                $this->flatTaskKeys($eligible),
+                fn (string $k) => isset($writeEligible[$k])
+            ));
 
             if ($filterDriverUserId !== null && $filterDriverUserId > 0) {
                 $driverKeys = array_values(array_filter(
                     $globalFlat,
-                    function (string $k) use ($eligible, $filterDriverUserId, $filterTaskType) {
+                    function (string $k) use ($eligible, $membershipEligible, $filterDriverUserId, $filterTaskType) {
+                        if (! isset($membershipEligible[$k])) {
+                            return false;
+                        }
                         if ((int) ($eligible[$k]['driver_user_id'] ?? 0) !== $filterDriverUserId) {
                             return false;
                         }
@@ -333,9 +403,9 @@ class GhOpsGlobalSequenceService
                 }
                 $merged = $this->mergeDriverSubsequence($globalFlat, $driverKeys, $submittedKeys);
                 $groupMap = $this->taskGroupMapFromNormalized($normalized, $eligible);
-                $fullGroups = $this->rebuildGroupsForFlat($merged, $eligible, $groupMap, $filterDriverUserId);
+                $fullGroups = $this->rebuildGroupsForFlat($merged, $writeEligible, $groupMap, $filterDriverUserId);
             } else {
-                $eligibleKeys = $eligible->keys()->all();
+                $eligibleKeys = $membershipEligible->keys()->all();
                 sort($eligibleKeys);
                 $submittedSorted = $submittedKeys;
                 sort($submittedSorted);
@@ -349,9 +419,11 @@ class GhOpsGlobalSequenceService
 
             $before = [
                 'groups' => $this->snapshotGroups(),
+                'acceptance' => $this->acceptance->snapshotPickupArrangements(),
             ];
 
-            $this->writeGlobal($fullGroups, $eligible);
+            $this->writeGlobal($fullGroups, $writeEligible);
+            $this->acceptance->completePendingArrangement($arrangedPendingKeys, $actor);
 
             $afterRev = $currentRev + 1;
             $this->setRevision($afterRev);
@@ -370,6 +442,9 @@ class GhOpsGlobalSequenceService
     public function undo(User $actor, ?int $expectedRevision): array
     {
         if (! GhOrderAccess::mayReorderDriverLists($actor)) {
+            throw new AuthorizationException;
+        }
+        if ($actor->isDriver()) {
             throw new AuthorizationException;
         }
 
@@ -409,6 +484,9 @@ class GhOpsGlobalSequenceService
             $eligible = $this->eligibleTasks();
             $normalized = $this->normalizeGroupsPayload($snapshot['groups']);
             $this->writeGlobal($normalized, $eligible);
+            if (isset($snapshot['acceptance']) && is_array($snapshot['acceptance'])) {
+                $this->acceptance->restorePickupArrangements($snapshot['acceptance']);
+            }
 
             $newRev = $currentRev + 1;
             $this->setRevision($newRev);

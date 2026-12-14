@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
- * GH-09 V2: operational sequencing is manager-only; drivers consume the sequence.
+ * GH-09 V2: Manager, Customer Care, and assigned drivers may sequence eligible tasks.
  */
 class OrderSequencePermissionsTest extends TestCase
 {
@@ -51,7 +51,7 @@ class OrderSequencePermissionsTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_driver_ui_and_http_cannot_change_sequence(): void
+    public function test_driver_may_reorder_own_tasks_on_daily_sequence(): void
     {
         $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
@@ -94,15 +94,16 @@ class OrderSequencePermissionsTest extends TestCase
                     ],
                 ]],
             ])
-            ->assertForbidden();
+            ->assertOk();
 
         $after = app(GhDriverWorkspaceService::class)
             ->dashboard($driver)['actionable_pickups']->pluck('id')->all();
-        $this->assertSame($before, $after);
+        $this->assertSame([$first->id, $second->id], $after);
         $this->assertSame(
-            [$second->id, $first->id],
+            [$first->id, $second->id],
             app(GhOpsGlobalSequenceService::class)->projectOrderIdsForDriver($driver, GhOpsTaskType::PICKUP)
         );
+        $this->assertSame([$first->id, $second->id], $after);
     }
 
     public function test_admin_board_sortable_en_ar_and_assignment_isolation(): void
@@ -114,17 +115,17 @@ class OrderSequencePermissionsTest extends TestCase
         $theirs = $this->makePickup($other, 1);
 
         $en = $this->actingAs($manager)->withSession(['locale' => 'en'])
-            ->get(route('gh.orders.index', ['tab' => 'daily', 'mode' => 'sequence']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'mode' => 'sequence', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('data-gh-sequence-root', false)
             ->assertSee('data-gh-sortable', false)
             ->assertSee('data-apply-url="'.e(route('gh.orders.sequence.apply')).'"', false)
             ->assertSee(__('gh.board.sequence_mode_hint_v2', [], 'en'))
             ->assertSee($mine->reference, false)
-            ->assertSee($theirs->reference, false);
+            ->assertDontSee($theirs->reference, false);
 
         $ar = $this->actingAs($manager)->withSession(['locale' => 'ar'])
-            ->get(route('gh.orders.index', ['tab' => 'daily', 'mode' => 'sequence']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'mode' => 'sequence', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('dir="rtl"', false)
             ->assertSee(__('gh.board.sequence_mode_hint_v2', [], 'ar'));
@@ -133,7 +134,7 @@ class OrderSequencePermissionsTest extends TestCase
         $this->assertNotSame('', $ar->getContent());
 
         $normal = $this->actingAs($manager)
-            ->get(route('gh.orders.index', ['tab' => 'daily']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->getContent();
         $this->assertStringNotContainsString('data-gh-sequence-root', $normal);

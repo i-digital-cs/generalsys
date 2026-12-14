@@ -29,11 +29,13 @@ class ApplyGhDriverRouteSequenceRequest extends FormRequest
                     'min:1',
                     Rule::exists('users', 'id')->where(fn ($q) => $q->where('role', User::ROLE_DRIVER)),
                 ],
-                'groups' => ['required', 'array', 'min:1', 'max:200'],
+                'groups' => ['required', 'array', 'max:200'],
                 'groups.*.group_key' => ['required', 'string', 'max:40', 'regex:/^(z\d+|_unassigned)$/'],
                 'groups.*.tasks' => ['required', 'array', 'min:1', 'max:500'],
                 'groups.*.tasks.*.order_id' => ['required', 'integer', 'min:1'],
                 'groups.*.tasks.*.task_type' => ['required', 'string', Rule::in(GhOpsTaskType::ALL)],
+                'arranged_pending_keys' => ['nullable', 'array', 'max:500'],
+                'arranged_pending_keys.*' => ['required', 'string', 'max:40'],
             ];
         }
 

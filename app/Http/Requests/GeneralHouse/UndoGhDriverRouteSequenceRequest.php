@@ -9,7 +9,7 @@ class UndoGhDriverRouteSequenceRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return GhOrderAccess::mayReorderDriverLists($this->user());
+        return GhOrderAccess::mayOperate($this->user());
     }
 
     /** @return array<string, mixed> */

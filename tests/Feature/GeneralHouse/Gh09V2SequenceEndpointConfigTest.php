@@ -64,7 +64,7 @@ class Gh09V2SequenceEndpointConfigTest extends TestCase
         $this->assertStringNotContainsString('undefined', $undo);
 
         $html = $this->actingAs($manager)
-            ->get(route('gh.orders.index', ['tab' => 'daily', 'mode' => 'sequence']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'mode' => 'sequence', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->getContent();
 

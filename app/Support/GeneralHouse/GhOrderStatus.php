@@ -6,6 +6,8 @@ final class GhOrderStatus
 {
     public const LATER = 'LATER';
 
+    public const ACTION = 'ACTION';
+
     public const PICKUP = 'PICKUP';
 
     public const WORKING = 'WORKING';
@@ -19,6 +21,7 @@ final class GhOrderStatus
     /** @var list<string> */
     public const ALL = [
         self::LATER,
+        self::ACTION,
         self::PICKUP,
         self::WORKING,
         self::DELIVERY,
@@ -29,6 +32,6 @@ final class GhOrderStatus
     /** Statuses where operational edit is still allowed (pre physical pickup). */
     public static function isPrePickup(string $status): bool
     {
-        return in_array($status, [self::LATER, self::PICKUP], true);
+        return in_array($status, [self::LATER, self::ACTION, self::PICKUP], true);
     }
 }

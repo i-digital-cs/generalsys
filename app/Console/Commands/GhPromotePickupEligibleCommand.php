@@ -9,13 +9,13 @@ class GhPromotePickupEligibleCommand extends Command
 {
     protected $signature = 'gh:promote-pickup-eligible';
 
-    protected $description = 'Promote GH LATER→PICKUP (on pickup date, Asia/Dubai) and WORKING→DELIVERY (timing rules; invoice not required)';
+    protected $description = 'Promote GH LATER→ACTION (08:00 Asia/Dubai pickup date, catch-up) and WORKING→DELIVERY (timing rules; invoice not required)';
 
     public function handle(GhOrderStateService $states): int
     {
-        $pickup = $states->promoteEligibleLaterOrders();
+        $action = $states->promoteEligibleLaterOrders();
         $delivery = $states->promoteEligibleWorkingToDelivery();
-        $this->info("Promoted {$pickup} order(s) to PICKUP; {$delivery} order(s) to DELIVERY.");
+        $this->info("Promoted {$action} order(s) to ACTION; {$delivery} order(s) to DELIVERY.");
 
         return self::SUCCESS;
     }

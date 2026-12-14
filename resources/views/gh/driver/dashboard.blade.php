@@ -21,7 +21,11 @@
                 ({{ $timezone }})
             </p>
         </div>
-        <a href="{{ route('gh.driver.history') }}" class="gh-board-btn gh-board-btn--ghost">{{ __('gh.driver.history') }}</a>
+        <div class="d-flex flex-wrap gap-2">
+            @if (($board['tab'] ?? '') === 'daily' && empty($board['sequencing_mode']))
+                <a href="{{ route('gh.driver.dashboard', ['tab' => 'daily', 'mode' => 'sequence']) }}" class="gh-board-btn">{{ __('gh.board.reorder_orders') }}</a>
+            @endif
+        </div>
     </div>
 
     @include('gh.partials.order-board-tabs', [
@@ -34,13 +38,17 @@
         <div class="alert alert-info small py-2" role="status">{{ __('gh.board.working_readonly_hint') }}</div>
     @endif
 
-    {{-- GH-10 compact consecutive customer groups on Driver Daily Movement. --}}
-    @include('gh.partials.order-board-groups', [
-        'groups' => $board['groups'],
-        'role' => 'driver',
-        'sortable' => false,
-        'enableCustomerGroups' => ($board['tab'] ?? '') === 'daily',
-    ])
+    @if ($board['sequencing_mode'] ?? false)
+        @include('gh.partials.order-board-sequence-global', ['board' => $board])
+    @else
+        {{-- GH-10 compact consecutive customer groups on Driver Daily Movement. --}}
+        @include('gh.partials.order-board-groups', [
+            'groups' => $board['groups'],
+            'role' => 'driver',
+            'sortable' => false,
+            'enableCustomerGroups' => ($board['tab'] ?? '') === 'daily',
+        ])
+    @endif
 
     @include('gh.partials.order-board-pager', [
         'pager' => $board['pager'] ?? null,

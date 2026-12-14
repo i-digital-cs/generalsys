@@ -22,12 +22,13 @@ class GhOrderStateService
 {
     /** @var array<string, list<string>> */
     private const ALLOWED = [
-        GhOrderStatus::LATER => [GhOrderStatus::PICKUP, GhOrderStatus::CANCELLED],
-        GhOrderStatus::PICKUP => [GhOrderStatus::WORKING, GhOrderStatus::LATER, GhOrderStatus::CANCELLED],
+        GhOrderStatus::LATER => [GhOrderStatus::ACTION, GhOrderStatus::CANCELLED],
+        GhOrderStatus::ACTION => [GhOrderStatus::PICKUP, GhOrderStatus::LATER, GhOrderStatus::CANCELLED],
+        GhOrderStatus::PICKUP => [GhOrderStatus::WORKING, GhOrderStatus::ACTION, GhOrderStatus::LATER, GhOrderStatus::CANCELLED],
         GhOrderStatus::WORKING => [GhOrderStatus::DELIVERY, GhOrderStatus::PICKUP, GhOrderStatus::CANCELLED],
         GhOrderStatus::DELIVERY => [GhOrderStatus::COMPLETED, GhOrderStatus::WORKING, GhOrderStatus::CANCELLED],
         GhOrderStatus::COMPLETED => [GhOrderStatus::DELIVERY],
-        GhOrderStatus::CANCELLED => [GhOrderStatus::LATER, GhOrderStatus::PICKUP, GhOrderStatus::WORKING],
+        GhOrderStatus::CANCELLED => [GhOrderStatus::LATER, GhOrderStatus::ACTION, GhOrderStatus::PICKUP, GhOrderStatus::WORKING],
     ];
 
     public function __construct(
@@ -101,17 +102,17 @@ class GhOrderStateService
             if ($locked === null || $locked->status !== GhOrderStatus::LATER) {
                 return false;
             }
-            if ($this->manualTransitions()->isAutoPromoteSuppressed($locked, GhOrderStatus::PICKUP, $now)) {
+            if ($this->manualTransitions()->isAutoPromoteSuppressed($locked, GhOrderStatus::ACTION, $now)) {
                 return false;
             }
-            if (! $this->eligibility->isEligibleForPickup($locked->pickup_starts_at, $now)) {
+            if (! $this->eligibility->isEligibleForAction($locked->pickup_starts_at, $now)) {
                 return false;
             }
 
-            $this->applyStatus($locked, GhOrderStatus::PICKUP, null, GhOrderEventType::PICKUP_PROMOTED, [
+            $this->applyStatus($locked, GhOrderStatus::ACTION, null, GhOrderEventType::ACTION_PROMOTED, [
                 'source' => 'scheduler',
                 'trigger' => 'automatic',
-                'rule' => 'pickup_calendar_day',
+                'rule' => 'pickup_action_0800_dubai',
                 'pickup_date' => $locked->pickup_starts_at->copy()->timezone($this->eligibility->timezone())->toDateString(),
             ]);
 
@@ -146,6 +147,7 @@ class GhOrderStateService
                 return $locked->fresh(['lines', 'receivedLines', 'events']);
             }
 
+            app(GhOrderAcceptanceService::class)->assertPickupArranged($locked);
             $this->assertCanTransition($locked->status, GhOrderStatus::WORKING);
 
             $received = $data['received'] ?? [];
@@ -525,8 +527,10 @@ class GhOrderStateService
                 ]);
             }
 
-            $newStatus = $this->eligibility->initialStatus($window['starts_at']);
             $from = $locked->status;
+            $newStatus = $from === GhOrderStatus::PICKUP && $this->eligibility->isEligibleForAction($window['starts_at'])
+                ? GhOrderStatus::PICKUP
+                : $this->eligibility->initialStatus($window['starts_at']);
 
             $locked->forceFill([
                 'pickup_starts_at' => $window['starts_at'],
@@ -575,6 +579,7 @@ class GhOrderStateService
 
         return DB::transaction(function () use ($order, $actor, $data) {
             $locked = GhOrder::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+            app(GhOrderAcceptanceService::class)->assertPickupArranged($locked);
             if ($locked->status !== GhOrderStatus::PICKUP) {
                 throw ValidationException::withMessages([
                     'status' => [__('gh.errors.failed_pickup_status')],
@@ -669,6 +674,9 @@ class GhOrderStateService
                 return $locked;
             }
 
+            if ($locked->status === GhOrderStatus::PICKUP) {
+                return $locked;
+            }
             $newStatus = $this->eligibility->initialStatus($locked->pickup_starts_at);
             if ($newStatus === $locked->status) {
                 return $locked;
@@ -688,6 +696,18 @@ class GhOrderStateService
      *
      * @param  array<string, mixed>  $payload
      */
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    public function applyAcceptedPickup(GhOrder $order, User $actor, array $payload = []): void
+    {
+        $this->assertCanTransition($order->status, GhOrderStatus::PICKUP);
+        $this->applyStatus($order, GhOrderStatus::PICKUP, $actor, GhOrderEventType::ORDER_ACCEPTED, array_merge([
+            'source' => 'accept',
+            'trigger' => 'explicit',
+        ], $payload));
+    }
+
     public function applyManualStatus(
         GhOrder $order,
         string $toStatus,

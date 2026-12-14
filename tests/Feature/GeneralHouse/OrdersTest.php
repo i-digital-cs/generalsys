@@ -121,7 +121,7 @@ class OrdersTest extends TestCase
         $this->assertSame(GhOrderStatus::LATER, GhOrder::query()->latest('id')->firstOrFail()->status);
 
         $this->actingAs($manager)->post(route('gh.orders.store'), ['pickup_window_start' => '20:00', 'pickup_window_end' => '21:00'] + $base + ['pickup_date' => '2026-10-25'])->assertRedirect();
-        $this->assertSame(GhOrderStatus::PICKUP, GhOrder::query()->latest('id')->firstOrFail()->status);
+        $this->assertSame(GhOrderStatus::ACTION, GhOrder::query()->latest('id')->firstOrFail()->status);
         Carbon::setTestNow();
     }
 
@@ -408,7 +408,7 @@ class OrdersTest extends TestCase
         $this->assertTrue($svc->isEligibleForPickup(Carbon::parse('2026-10-25 23:30:00', $tz), $now));
         $this->assertTrue($svc->isEligibleForPickup(Carbon::parse('2026-10-24 10:00:00', $tz), $now));
         $this->assertFalse($svc->isEligibleForPickup(Carbon::parse('2026-10-26 00:00:00', $tz), $now));
-        $this->assertSame(GhOrderStatus::PICKUP, $svc->initialStatus(Carbon::parse('2026-10-25 18:00:00', $tz), $now));
+        $this->assertSame(GhOrderStatus::ACTION, $svc->initialStatus(Carbon::parse('2026-10-25 18:00:00', $tz), $now));
         $this->assertSame(GhOrderStatus::LATER, $svc->initialStatus(Carbon::parse('2026-10-26 10:00:00', $tz), $now));
         $this->assertSame('Asia/Dubai', $svc->timezone());
     }

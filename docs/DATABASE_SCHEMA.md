@@ -1557,7 +1557,7 @@ CREATE TABLE gh_orders (
     address_id BIGINT UNSIGNED NOT NULL,
     zone_id BIGINT UNSIGNED NOT NULL,
     contract_id BIGINT UNSIGNED NULL,
-    status ENUM('LATER','PICKUP','WORKING','DELIVERY','COMPLETED','CANCELLED') NOT NULL DEFAULT 'LATER',
+    status ENUM('LATER','ACTION','PICKUP','WORKING','DELIVERY','COMPLETED','CANCELLED') NOT NULL DEFAULT 'LATER',
     pickup_starts_at TIMESTAMP NOT NULL,
     pickup_ends_at TIMESTAMP NOT NULL,
     scheduled_delivery_at TIMESTAMP NULL,  -- delivery appointment (Asia/Dubai wall → UTC). NULL allowed for legacy rows; new orders require date+time in app validation. NULL ⇒ no auto WORKING→DELIVERY
@@ -2127,6 +2127,26 @@ CREATE TABLE gh_ops_global_revisions (
     revision BIGINT UNSIGNED NOT NULL DEFAULT 0,
     created_at TIMESTAMP NULL,
     updated_at TIMESTAMP NULL
+);
+
+CREATE TABLE gh_ops_task_acceptance (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    order_id BIGINT UNSIGNED NOT NULL,
+    task_type VARCHAR(16) NOT NULL,            -- PICKUP
+    accepted_at TIMESTAMP NOT NULL,
+    accepted_by BIGINT UNSIGNED NULL,
+    accepted_role VARCHAR(32) NOT NULL,        -- MANAGER | CUSTOMER_CARE | DRIVER
+    arrangement_status VARCHAR(24) NOT NULL,   -- PENDING | SEQUENCED
+    driver_visible TINYINT(1) NOT NULL DEFAULT 0,
+    sequenced_at TIMESTAMP NULL,
+    sequenced_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NULL,
+    updated_at TIMESTAMP NULL,
+    UNIQUE KEY uq_gh_ops_task_acceptance (order_id, task_type),
+    KEY idx_gh_ops_accept_pending (arrangement_status, driver_visible),
+    CONSTRAINT fk_gh_ops_accept_order FOREIGN KEY (order_id) REFERENCES gh_orders(id) ON DELETE CASCADE,
+    CONSTRAINT fk_gh_ops_accept_by FOREIGN KEY (accepted_by) REFERENCES users(id) ON DELETE SET NULL,
+    CONSTRAINT fk_gh_ops_accept_seq_by FOREIGN KEY (sequenced_by) REFERENCES users(id) ON DELETE SET NULL
 );
 
 CREATE TABLE gh_ops_task_positions (

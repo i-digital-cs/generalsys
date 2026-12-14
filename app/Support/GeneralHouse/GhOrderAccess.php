@@ -78,11 +78,28 @@ final class GhOrderAccess
     }
 
     /**
-     * GH-03 / GH-05: list sequencing remains Manager-only (not Customer Care).
+     * GH-15: Manager, Customer Care, and drivers may sequence (drivers scoped in the service).
      */
     public static function mayReorderDriverLists(?User $user): bool
     {
-        return self::mayManage($user);
+        if (self::mayOperate($user)) {
+            return true;
+        }
+
+        return self::mayUseDriverWorkspace($user);
+    }
+
+    public static function mayAcceptOrder(?User $user, GhOrder $order): bool
+    {
+        if ($user === null || ! $user->isActive()) {
+            return false;
+        }
+        if (self::mayOperate($user)) {
+            return true;
+        }
+
+        return $user->isDriver()
+            && (int) $order->pickup_driver_id === (int) $user->id;
     }
 
     /** Assign / reassign pickup or delivery drivers. */

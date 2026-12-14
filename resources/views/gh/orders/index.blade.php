@@ -19,12 +19,27 @@
                 <h1 class="h4 mb-1">{{ __('gh.orders.title') }}</h1>
                 <p class="text-body-secondary small mb-0">{{ __('gh.orders.subtitle') }}</p>
             </div>
-            <div class="d-flex flex-wrap gap-2">
-                @if (! ($board['sequencing_mode'] ?? false) && \App\Support\GeneralHouse\GhOrderAccess::mayOperate(auth()->user())
-                    && in_array($board['tab'] ?? '', ['daily', 'pickup', 'delivery'], true))
+            <div class="d-flex flex-wrap gap-2 align-items-end">
+                <form method="get" class="gh-ops-driver-select">
+                    @foreach (request()->except(['ops_driver_id', 'page']) as $keepKey => $keepVal)
+                        @if (! is_array($keepVal))
+                            <input type="hidden" name="{{ $keepKey }}" value="{{ $keepVal }}">
+                        @endif
+                    @endforeach
+                    <label class="form-label mb-1" for="ops_driver_id">{{ __('gh.board.ops_driver') }}</label>
+                    <select id="ops_driver_id" name="ops_driver_id" class="form-select form-select-sm" onchange="this.form.submit()">
+                        <option value="">{{ __('gh.board.all_drivers') }}</option>
+                        @foreach ($drivers as $driver)
+                            <option value="{{ $driver->id }}" @selected((string) ($filters['ops_driver_id'] ?? '') === (string) $driver->id)>{{ $driver->localizedName() }}</option>
+                        @endforeach
+                    </select>
+                </form>
+                @if (! ($board['sequencing_mode'] ?? false) && \App\Support\GeneralHouse\GhOrderAccess::mayReorderDriverLists(auth()->user())
+                    && ($board['tab'] ?? '') === 'daily' && filled($filters['ops_driver_id'] ?? null))
                     <a href="{{ route('gh.orders.index', [
-                            'tab' => ($board['tab'] ?? '') === 'daily' ? 'daily' : $board['tab'],
+                            'tab' => 'daily',
                             'mode' => 'sequence',
+                            'ops_driver_id' => $filters['ops_driver_id'],
                         ]) }}"
                        class="gh-board-btn">{{ __('gh.board.reorder_orders') }}</a>
                 @endif

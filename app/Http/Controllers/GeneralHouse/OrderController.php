@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\GeneralHouse;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\GeneralHouse\AcceptGhOrderRequest;
 use App\Http\Requests\GeneralHouse\ApplyGhDriverRouteSequenceRequest;
 use App\Http\Requests\GeneralHouse\StoreGhOrderRequest;
 use App\Http\Requests\GeneralHouse\UndoGhDriverRouteSequenceRequest;
@@ -17,6 +18,7 @@ use App\Services\GeneralHouse\Orders\GhDriverEligibilityService;
 use App\Services\GeneralHouse\Orders\GhDriverRouteSequenceService;
 use App\Services\GeneralHouse\Orders\GhDriverWorkspaceService;
 use App\Services\GeneralHouse\Orders\GhOpsGlobalSequenceService;
+use App\Services\GeneralHouse\Orders\GhOrderAcceptanceService;
 use App\Services\GeneralHouse\Orders\GhOrderBoardService;
 use App\Services\GeneralHouse\Orders\GhOrderDeletionService;
 use App\Services\GeneralHouse\Orders\GhOrderManualTransitionService;
@@ -24,7 +26,6 @@ use App\Services\GeneralHouse\Orders\GhOrderService;
 use App\Services\GeneralHouse\Orders\GhOrderWarningService;
 use App\Services\GeneralHouse\Orders\GhPickupEligibilityService;
 use App\Services\GeneralHouse\Payments\GhOrderFinancialSummaryService;
-use App\Support\GeneralHouse\GhCatalogAccess;
 use App\Support\GeneralHouse\GhCatalogStatus;
 use App\Support\GeneralHouse\GhCustomerType;
 use App\Support\GeneralHouse\GhOrderAccess;
@@ -50,19 +51,36 @@ class OrderController extends Controller
         private readonly GhZoneService $zoneService,
         private readonly GhCustomerAddressService $customerAddresses,
         private readonly GhDriverRouteSequenceService $sequences,
+        private readonly GhOrderAcceptanceService $acceptance,
     ) {}
 
     public function index(Request $request): View|RedirectResponse
     {
         $this->authorize('viewAny', GhOrder::class);
 
-        $tab = GhOrderBoardTab::normalize((string) $request->query('tab', GhOrderBoardTab::DAILY_MOVEMENT));
-        abort_if(
-            GhOrderBoardTab::isAdminOnly($tab) && ! GhCatalogAccess::mayManage($request->user()),
-            403
-        );
+        $opsDriverId = (int) $request->query('ops_driver_id', 0);
+        $requestedTab = $request->query('tab');
+        if (GhOrderBoardTab::isObsoleteAttention(is_string($requestedTab) ? $requestedTab : null)) {
+            return redirect()->route('gh.orders.index', array_filter([
+                'tab' => GhOrderBoardTab::PICKUP,
+                'q' => $request->query('q'),
+                'zone_id' => $request->query('zone_id'),
+                'ops_driver_id' => $opsDriverId > 0 ? $opsDriverId : null,
+            ], fn ($v) => $v !== null && $v !== ''));
+        }
+        $tab = $requestedTab === null || $requestedTab === ''
+            ? ($opsDriverId > 0 ? GhOrderBoardTab::DAILY_MOVEMENT : GhOrderBoardTab::PICKUP)
+            : GhOrderBoardTab::normalize((string) $requestedTab);
 
         $mode = strtolower(trim((string) $request->query('mode', '')));
+        if ($opsDriverId < 1 && ($tab === GhOrderBoardTab::DAILY_MOVEMENT || $mode === 'sequence')) {
+            return redirect()->route('gh.orders.index', array_filter([
+                'tab' => GhOrderBoardTab::PICKUP,
+                'q' => $request->query('q'),
+                'zone_id' => $request->query('zone_id'),
+                'ops_driver_id' => $request->query('ops_driver_id'),
+            ], fn ($v) => $v !== null && $v !== ''));
+        }
         // GH-09 V2: primary editor is Daily Movement mixed sequence; Pickup/Delivery redirect.
         if ($mode === 'sequence' && in_array($tab, [GhOrderBoardTab::PICKUP, GhOrderBoardTab::DELIVERY], true)) {
             return redirect()->route('gh.orders.index', array_filter([
@@ -70,6 +88,7 @@ class OrderController extends Controller
                 'mode' => 'sequence',
                 'q' => $request->query('q'),
                 'zone_id' => $request->query('zone_id'),
+                'ops_driver_id' => $request->query('ops_driver_id'),
                 'pickup_driver_id' => $request->query('pickup_driver_id'),
                 'delivery_driver_id' => $request->query('delivery_driver_id'),
             ], fn ($v) => $v !== null && $v !== ''));
@@ -86,13 +105,14 @@ class OrderController extends Controller
             'customer' => trim((string) $request->query('customer', '')),
             'status' => trim((string) $request->query('status', '')),
             'zone_id' => $request->query('zone_id', ''),
+            'ops_driver_id' => $opsDriverId > 0 ? $opsDriverId : '',
             'pickup_driver_id' => $request->query('pickup_driver_id', ''),
             'delivery_driver_id' => $request->query('delivery_driver_id', ''),
             'created_from' => trim((string) $request->query('created_from', '')),
             'created_to' => trim((string) $request->query('created_to', '')),
             'pickup_from' => trim((string) $request->query('pickup_from', '')),
             'pickup_to' => trim((string) $request->query('pickup_to', '')),
-            'sequence_driver_user_id' => $request->query('sequence_driver_user_id', ''),
+            'sequence_driver_user_id' => $opsDriverId > 0 ? $opsDriverId : $request->query('sequence_driver_user_id', ''),
             'page' => max(1, (int) $request->query('page', 1)),
         ];
 
@@ -102,6 +122,22 @@ class OrderController extends Controller
             'zones' => GhZone::query()->orderBy('sort_order')->orderBy('name_ar')->get(),
             'drivers' => $this->drivers->eligibleDrivers(),
         ]);
+    }
+
+    public function accept(AcceptGhOrderRequest $request, GhOrder $order): RedirectResponse|JsonResponse
+    {
+        $fresh = $this->acceptance->accept($order, $request->user());
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => __('gh.flash.order_accepted'),
+                'order_id' => (int) $fresh->id,
+                'status' => (string) $fresh->status,
+            ]);
+        }
+
+        return back()->with('success', __('gh.flash.order_accepted'));
     }
 
     public function applySequence(ApplyGhDriverRouteSequenceRequest $request): JsonResponse
@@ -115,6 +151,8 @@ class OrderController extends Controller
                 $data['groups'],
                 (int) $data['expected_revision'],
                 isset($data['filter_driver_user_id']) ? (int) $data['filter_driver_user_id'] : null,
+                null,
+                array_values($data['arranged_pending_keys'] ?? []),
             );
 
             return response()->json(['ok' => true] + $result);
@@ -220,7 +258,11 @@ class OrderController extends Controller
             'order' => $order,
             'drivers' => $this->drivers->eligibleDrivers(),
             'eligibility' => $this->eligibility,
-            'canConfirmPickup' => GhOrderAccess::mayConfirmPickup($user, $order),
+            'canConfirmPickup' => GhOrderAccess::mayConfirmPickup($user, $order)
+                && ! $this->acceptance->isPendingArrangement($order),
+            'canAcceptOrder' => $order->status === GhOrderStatus::ACTION
+                && GhOrderAccess::mayAcceptOrder($user, $order),
+            'pickupPendingArrangement' => $this->acceptance->isPendingArrangement($order),
             'canConfirmDelivery' => GhOrderAccess::mayConfirmDelivery($user, $order)
                 && $order->status === GhOrderStatus::DELIVERY,
             'canManageLogistics' => GhOrderAccess::mayAssignDrivers($user),

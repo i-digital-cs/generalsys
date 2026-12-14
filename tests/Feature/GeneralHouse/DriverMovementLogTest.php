@@ -59,19 +59,9 @@ class DriverMovementLogTest extends TestCase
         $this->assertTrue($movements->every(fn ($m) => $m->order->id === $order->id));
         $this->assertNotSame($movements[0]->key(), $movements[1]->key());
 
-        $html = $this->actingAs($driver)
-            ->withSession(['locale' => 'en'])
+        $this->actingAs($driver)
             ->get(route('gh.driver.history'))
-            ->assertOk()
-            ->assertSee(__('gh.driver.movement_type.PICKUP'), false)
-            ->assertSee(__('gh.driver.movement_type.DELIVERY'), false)
-            ->assertDontSee('Pickup + Delivery', false)
-            ->assertDontSee('استلام + تسليم', false)
-            ->getContent();
-
-        $this->assertSame(1, substr_count($html, 'data-movement-type="PICKUP"'));
-        $this->assertSame(1, substr_count($html, 'data-movement-type="DELIVERY"'));
-        $this->assertSame(2, substr_count($html, 'data-movement-key="'.$order->id.':'));
+            ->assertRedirect(route('gh.driver.dashboard', ['tab' => 'daily']));
     }
 
     public function test_different_drivers_see_only_own_movement(): void
@@ -96,14 +86,10 @@ class DriverMovementLogTest extends TestCase
         $this->assertSame(GhDriverMovementType::DELIVERY, $deliveryMoves->first()->type);
 
         $this->actingAs($pickup)->get(route('gh.driver.history'))
-            ->assertOk()
-            ->assertSee('data-movement-type="PICKUP"', false)
-            ->assertDontSee('data-movement-type="DELIVERY"', false);
+            ->assertRedirect(route('gh.driver.dashboard', ['tab' => 'daily']));
 
         $this->actingAs($delivery)->get(route('gh.driver.history'))
-            ->assertOk()
-            ->assertSee('data-movement-type="DELIVERY"', false)
-            ->assertDontSee('data-movement-type="PICKUP"', false);
+            ->assertRedirect(route('gh.driver.dashboard', ['tab' => 'daily']));
 
         $this->assertSame($order->id, $pickupMoves->first()->order->id);
         $this->assertSame($order->id, $deliveryMoves->first()->order->id);
@@ -199,10 +185,11 @@ class DriverMovementLogTest extends TestCase
             ->assertSee($order->reference, false)
             ->assertSee('gh-order-card', false);
 
-        $html = $this->actingAs($driver)->get(route('gh.driver.history'))->assertOk()->getContent();
-        $this->assertSame(1, substr_count($html, 'data-movement-key="'.$order->id.':PICKUP"'));
-        $this->assertSame(1, substr_count($html, 'data-movement-key="'.$order->id.':DELIVERY"'));
-        $this->assertDontSeeString('Pickup + Delivery', $html);
+        $moves = app(GhDriverMovementLogService::class)->movementsForDriver($driver);
+        $this->assertSame(1, $moves->filter(fn ($m) => $m->key() === $order->id.':PICKUP')->count());
+        $this->assertSame(1, $moves->filter(fn ($m) => $m->key() === $order->id.':DELIVERY')->count());
+        $this->actingAs($driver)->get(route('gh.driver.history'))
+            ->assertRedirect(route('gh.driver.dashboard', ['tab' => 'daily']));
     }
 
     public function test_reassignment_history_preserved_on_movement(): void
@@ -295,32 +282,22 @@ class DriverMovementLogTest extends TestCase
         $this->assertSame(GhDriverMovementType::PICKUP, $pickupOnly->first()->type);
 
         $this->actingAs($driver)
-            ->withSession(['locale' => 'en'])
             ->get(route('gh.driver.history', ['q' => 'GH-ORD-000020']))
-            ->assertOk()
-            ->assertSee('GH-ORD-000020', false)
-            ->assertSee(__('gh.driver.clear_search'), false)
-            ->assertSee('data-movement-type="PICKUP"', false)
-            ->assertSee('data-movement-type="DELIVERY"', false)
-            ->assertDontSee('GH-ORD-000099', false);
+            ->assertRedirect(route('gh.driver.dashboard', ['tab' => 'daily']));
 
-        // Other driver cannot see this driver's order via search.
         $this->actingAs($other)
             ->get(route('gh.driver.history', ['q' => 'GH-ORD-000020']))
-            ->assertOk()
-            ->assertSee(__('gh.driver.empty_search'), false)
-            ->assertDontSee('data-movement-key="'.$target->id.':', false);
+            ->assertRedirect(route('gh.driver.dashboard', ['tab' => 'daily']));
+        $this->assertFalse(
+            app(GhDriverMovementLogService::class)->movementsForDriver($other)->contains(
+                fn ($m) => $m->order->id === $target->id
+            )
+        );
         $this->assertSame('GH-ORD-000021', $foreign->reference);
 
         $this->actingAs($driver)
             ->get(route('gh.driver.history', ['q' => 'GH-ORD-999999']))
-            ->assertOk()
-            ->assertSee(__('gh.driver.empty_search'), false);
-    }
-
-    private function assertDontSeeString(string $needle, string $haystack): void
-    {
-        $this->assertStringNotContainsString($needle, $haystack);
+            ->assertRedirect(route('gh.driver.dashboard', ['tab' => 'daily']));
     }
 
     private function makeOrder(array $overrides = []): GhOrder

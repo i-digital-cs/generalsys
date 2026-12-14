@@ -5,6 +5,11 @@
  * - Group drag disabled while filtered
  */
 import Sortable from 'sortablejs';
+import {
+    buildSequenceApplyPayload,
+    sequenceApplyErrorMessage,
+    sequencePayloadBlockReason,
+} from './gh-route-sequence-payload.js';
 
 const csrfToken = () => document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? '';
 
@@ -15,16 +20,6 @@ function setStatus(root, text, isError = false) {
     }
     el.textContent = text || '';
     el.classList.toggle('text-danger', Boolean(isError));
-}
-
-function collectGroups(root) {
-    return Array.from(root.querySelectorAll('.gh-sequence-group[data-group-key]')).map((groupEl) => ({
-        group_key: groupEl.dataset.groupKey,
-        tasks: Array.from(groupEl.querySelectorAll(':scope [data-gh-sortable] > [data-sort-item]')).map((el) => ({
-            order_id: Number(el.dataset.orderId),
-            task_type: el.dataset.taskType,
-        })).filter((t) => t.order_id > 0 && (t.task_type === 'PICKUP' || t.task_type === 'DELIVERY')),
-    })).filter((g) => g.tasks.length > 0);
 }
 
 function renumber(root) {
@@ -55,18 +50,21 @@ async function persist(root) {
 
         return;
     }
+
+    const body = buildSequenceApplyPayload(root);
+    const block = sequencePayloadBlockReason(root, body);
+    if (block) {
+        const message = block === 'pending'
+            ? (root.dataset.pendingPlaceMessage || root.dataset.errorMessage || 'Place pending tasks first')
+            : (root.dataset.emptySaveMessage || root.dataset.errorMessage || 'Nothing to save');
+        setStatus(root, message, true);
+
+        return;
+    }
+
     root.dataset.saving = '1';
     root.dataset.needsSave = '0';
     setStatus(root, root.dataset.savingLabel || 'Saving…');
-
-    const body = {
-        expected_revision: Number(root.dataset.revision || 0),
-        groups: collectGroups(root),
-    };
-    const filterDriver = root.dataset.filterDriver;
-    if (filterDriver) {
-        body.filter_driver_user_id = Number(filterDriver);
-    }
 
     try {
         const response = await fetch(applyUrl, {
@@ -87,10 +85,23 @@ async function persist(root) {
             return;
         }
         if (! response.ok) {
-            throw new Error(String(response.status));
+            let errorPayload = null;
+            try {
+                errorPayload = await response.json();
+            } catch (parseError) {
+                errorPayload = null;
+            }
+            setStatus(
+                root,
+                sequenceApplyErrorMessage(errorPayload, root.dataset.errorMessage || 'Save failed'),
+                true,
+            );
+
+            return;
         }
         const json = await response.json();
         root.dataset.revision = String(json.revision ?? Number(root.dataset.revision || 0) + 1);
+        clearPersistedPending(root, body.arranged_pending_keys || []);
         const undoBtn = root.parentElement?.querySelector('[data-gh-sequence-undo]')
             || document.querySelector('[data-gh-sequence-undo]');
         if (undoBtn) {
@@ -104,7 +115,6 @@ async function persist(root) {
         }, 1500);
     } catch (error) {
         setStatus(root, root.dataset.errorMessage || 'Save failed', true);
-        window.setTimeout(() => window.location.reload(), 700);
     } finally {
         root.dataset.saving = '0';
         if (root.dataset.needsSave === '1') {
@@ -151,10 +161,65 @@ async function undo(root) {
         window.location.reload();
     } catch (error) {
         setStatus(root, root.dataset.errorMessage || 'Save failed', true);
-        window.setTimeout(() => window.location.reload(), 700);
     } finally {
         root.dataset.saving = '0';
     }
+}
+
+function clearPersistedPending(root, arrangedKeys) {
+    const keys = new Set((arrangedKeys || []).map((key) => String(key)));
+    if (keys.size === 0) {
+        return;
+    }
+    root.querySelectorAll('[data-sort-item][data-pending="1"]').forEach((item) => {
+        if (! keys.has(String(item.dataset.taskKey || ''))) {
+            return;
+        }
+        item.removeAttribute('data-pending');
+        item.classList.remove('is-pending-arrangement');
+        item.querySelectorAll('.is-pending-arrangement').forEach((el) => el.classList.remove('is-pending-arrangement'));
+        item.querySelector('[data-pending-place]')?.remove();
+        item.querySelector('.gh-pending-arrangement-badge')?.remove();
+        item.querySelector('.badge.text-bg-warning')?.remove();
+    });
+    const tray = root.querySelector('[data-gh-pending-tray]');
+    if (tray && tray.querySelectorAll('[data-sort-item]').length === 0) {
+        tray.remove();
+    }
+}
+
+export function placePendingTask(root, item, atStart = false) {
+    const groupKey = String(item?.dataset.groupKey || '').trim();
+    if (! groupKey) {
+        return false;
+    }
+    const list = root.querySelector(`.gh-sequence-group[data-group-key="${groupKey}"] [data-gh-sortable]`);
+    if (! list) {
+        return false;
+    }
+    list.querySelector('.gh-sequence-drop-hint')?.remove();
+    if (atStart && list.querySelector(':scope > [data-sort-item]')) {
+        list.insertBefore(item, list.querySelector(':scope > [data-sort-item]'));
+    } else {
+        list.appendChild(item);
+    }
+
+    return true;
+}
+
+export function commitSequenceMove(root) {
+    root.querySelectorAll('[data-gh-sequence-drop]').forEach((list) => {
+        if (list.querySelector(':scope > [data-sort-item]')) {
+            list.querySelector('.gh-sequence-drop-hint')?.remove();
+        }
+    });
+    root.querySelectorAll('[data-sort-group]').forEach((group) => {
+        if (! group.querySelector('[data-sort-item]')) {
+            group.remove();
+        }
+    });
+    renumber(root);
+    persist(root);
 }
 
 function moveItem(item, direction) {
@@ -204,6 +269,7 @@ function bindGlobalRoot(root) {
             return;
         }
         list.dataset.sortableReady = '1';
+        const pendingTray = Boolean(list.closest('[data-gh-pending-tray]'));
         Sortable.create(list, {
             animation: 160,
             handle: '[data-sort-handle]',
@@ -212,39 +278,57 @@ function bindGlobalRoot(root) {
             fallbackOnBody: true,
             delay: 120,
             delayOnTouchOnly: true,
-            group: { name: 'gh-ops-global-tasks', pull: true, put: true },
+            group: { name: 'gh-ops-global-tasks', pull: true, put: ! pendingTray },
+            onAdd() {
+                list.querySelector('.gh-sequence-drop-hint')?.remove();
+            },
             onEnd() {
-                root.querySelectorAll('[data-sort-group]').forEach((g) => {
-                    if (! g.querySelector('[data-sort-item]')) {
-                        g.remove();
-                    }
-                });
-                renumber(root);
-                persist(root);
+                commitSequenceMove(root);
             },
         });
     });
 
+    root.querySelectorAll('[data-pending-place]').forEach((btn) => {
+        btn.addEventListener('click', (event) => {
+            event.preventDefault();
+            const item = btn.closest('[data-sort-item]');
+            if (item && placePendingTask(root, item)) {
+                commitSequenceMove(root);
+            }
+        });
+    });
     root.querySelectorAll('[data-sort-up]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
             e.preventDefault();
             const item = btn.closest('[data-sort-item]');
-            if (item) {
-                moveItem(item, -1);
-                renumber(root);
-                persist(root);
+            if (! item) {
+                return;
             }
+            if (item.dataset.pending === '1' && placePendingTask(root, item, true)) {
+                commitSequenceMove(root);
+
+                return;
+            }
+            moveItem(item, -1);
+            renumber(root);
+            persist(root);
         });
     });
     root.querySelectorAll('[data-sort-down]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
             e.preventDefault();
             const item = btn.closest('[data-sort-item]');
-            if (item) {
-                moveItem(item, 1);
-                renumber(root);
-                persist(root);
+            if (! item) {
+                return;
             }
+            if (item.dataset.pending === '1' && placePendingTask(root, item, false)) {
+                commitSequenceMove(root);
+
+                return;
+            }
+            moveItem(item, 1);
+            renumber(root);
+            persist(root);
         });
     });
 

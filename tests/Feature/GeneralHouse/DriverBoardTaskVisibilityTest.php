@@ -61,34 +61,31 @@ class DriverBoardTaskVisibilityTest extends TestCase
         $delivery = $board->boardForDriver($pickup, GhOrderBoardTab::DELIVERY, 1);
         $counts = collect($all['tabs'])->pluck('count', 'key');
 
-        $this->assertSame(1, (int) $counts[GhOrderBoardTab::DAILY_MOVEMENT]);
+        $this->assertSame(0, (int) $counts[GhOrderBoardTab::DAILY_MOVEMENT]);
         $this->assertSame(0, (int) $counts[GhOrderBoardTab::DELIVERY]);
-        $this->assertSame(1, $all['total']);
+        $this->assertSame(0, $all['total']);
         $this->assertSame(0, $delivery['total']);
-
-        $card = collect($all['groups'])->flatMap(fn ($g) => $g['orders'])->firstWhere('id', $order->id);
-        $this->assertNotNull($card);
-        $this->assertFalse((bool) $card['can_execute_task']);
-        $this->assertNull($card['task_action_label']);
-        $this->assertTrue((bool) $card['needs_delivery_driver']);
-        $this->assertStringContainsString('/driver/pickup/'.$order->id, (string) $card['href']);
-        $this->assertStringNotContainsString('/driver/delivery/'.$order->id, (string) $card['href']);
 
         $html = $this->actingAs($pickup)
             ->withSession(['locale' => 'en'])
             ->get(route('gh.driver.dashboard', ['tab' => 'all']))
             ->assertOk()
-            ->assertSee($order->reference, false)
-            ->assertSee(__('gh.warnings.needs_delivery_driver'), false)
+            ->assertDontSee($order->reference, false)
             ->assertDontSee(__('gh.board.execute_delivery'), false)
             ->getContent();
         $this->assertStringNotContainsString('data-gh-task-action', $html);
 
         $this->actingAs($pickup)
+            ->withSession(['locale' => 'en'])
+            ->get(route('gh.driver.dashboard', ['tab' => 'delivery']))
+            ->assertOk()
+            ->assertDontSee($order->reference, false);
+
+        $this->actingAs($pickup)
             ->withSession(['locale' => 'ar'])
             ->get(route('gh.driver.dashboard', ['tab' => 'all']))
             ->assertOk()
-            ->assertSee(__('gh.warnings.needs_delivery_driver', [], 'ar'), false)
+            ->assertDontSee($order->reference, false)
             ->assertDontSee(__('gh.board.execute_delivery', [], 'ar'), false);
 
         $this->actingAs($pickup)
@@ -181,14 +178,12 @@ class DriverBoardTaskVisibilityTest extends TestCase
         $pickupDelivery = $board->boardForDriver($pickup, GhOrderBoardTab::DELIVERY, 1);
         $deliveryTab = $board->boardForDriver($delivery, GhOrderBoardTab::DELIVERY, 1);
 
-        $this->assertSame(2, $pickupAll['total']);
+        $this->assertSame(0, $pickupAll['total']);
         $this->assertSame(1, $pickupWorking['total']);
         $this->assertSame(0, $pickupDelivery['total']);
         $this->assertSame(1, $deliveryTab['total']);
 
-        $pickupAllCard = collect($pickupAll['groups'])->flatMap(fn ($g) => $g['orders'])->firstWhere('id', $ready->id);
-        $this->assertFalse((bool) $pickupAllCard['can_execute_task']);
-        $this->assertStringNotContainsString('/driver/delivery/'.$ready->id, (string) $pickupAllCard['href']);
+        $this->assertNull(collect($pickupAll['groups'])->flatMap(fn ($g) => $g['orders'])->firstWhere('id', $ready->id));
 
         $deliveryCard = collect($deliveryTab['groups'])->flatMap(fn ($g) => $g['orders'])->firstWhere('id', $ready->id);
         $this->assertTrue((bool) $deliveryCard['can_execute_task']);
@@ -210,8 +205,9 @@ class DriverBoardTaskVisibilityTest extends TestCase
         ]);
 
         $board = app(GhOrderBoardService::class);
-        $before = collect($board->boardForDriver($pickup, GhOrderBoardTab::WORKING, 1)['tabs'])->pluck('count', 'key');
-        $this->assertSame(1, (int) $before[GhOrderBoardTab::WORKING]);
+        $before = collect($board->boardForDriver($pickup, GhOrderBoardTab::DAILY_MOVEMENT, 1)['tabs'])->pluck('count', 'key');
+        $this->assertArrayNotHasKey(GhOrderBoardTab::WORKING, $before);
+        $this->assertSame(1, $board->countForTab(GhOrderBoardTab::WORKING, $pickup));
         $this->assertSame(0, (int) $before[GhOrderBoardTab::DELIVERY]);
 
         $order->forceFill(['status' => GhOrderStatus::DELIVERY])->save();
@@ -220,14 +216,12 @@ class DriverBoardTaskVisibilityTest extends TestCase
         $afterDelivery = $board->boardForDriver($pickup, GhOrderBoardTab::DELIVERY, 1);
         $counts = collect($afterAll['tabs'])->pluck('count', 'key');
 
-        $this->assertSame(1, (int) $counts[GhOrderBoardTab::DAILY_MOVEMENT]);
-        $this->assertSame(0, (int) $counts[GhOrderBoardTab::WORKING]);
+        $this->assertSame(0, (int) $counts[GhOrderBoardTab::DAILY_MOVEMENT]);
+        $this->assertArrayNotHasKey(GhOrderBoardTab::WORKING, $counts);
+        $this->assertSame(0, $board->countForTab(GhOrderBoardTab::WORKING, $pickup));
         $this->assertSame(0, (int) $counts[GhOrderBoardTab::DELIVERY]);
         $this->assertSame(0, $afterDelivery['total']);
-
-        $card = collect($afterAll['groups'])->flatMap(fn ($g) => $g['orders'])->firstWhere('id', $order->id);
-        $this->assertFalse((bool) $card['can_execute_task']);
-        $this->assertTrue((bool) $card['needs_delivery_driver']);
+        $this->assertNull(collect($afterAll['groups'])->flatMap(fn ($g) => $g['orders'])->firstWhere('id', $order->id));
     }
 
     public function test_manager_can_assign_different_delivery_driver_on_delivery_status(): void
@@ -374,14 +368,10 @@ class DriverBoardTaskVisibilityTest extends TestCase
         $delivery = $board->boardForDriver($pickup, GhOrderBoardTab::DELIVERY, 1);
         $counts = collect($all['tabs'])->pluck('count', 'key');
 
-        $this->assertSame(1, (int) $counts[GhOrderBoardTab::DAILY_MOVEMENT]);
+        $this->assertSame(0, (int) $counts[GhOrderBoardTab::DAILY_MOVEMENT]);
         $this->assertSame(0, (int) $counts[GhOrderBoardTab::DELIVERY]);
         $this->assertSame(0, $delivery['total']);
-
-        $card = collect($all['groups'])->flatMap(fn ($g) => $g['orders'])->firstWhere('id', $order->id);
-        $this->assertFalse((bool) $card['can_execute_task']);
-        $this->assertTrue((bool) $card['needs_delivery_driver']);
-        $this->assertStringNotContainsString('/driver/delivery/'.$order->id, (string) $card['href']);
+        $this->assertNull(collect($all['groups'])->flatMap(fn ($g) => $g['orders'])->firstWhere('id', $order->id));
     }
 
     private function assertAssignedDeliveryWorkflow(User $delivery, User $other, GhOrder $order): void

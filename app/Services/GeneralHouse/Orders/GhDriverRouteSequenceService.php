@@ -345,16 +345,9 @@ class GhDriverRouteSequenceService
         }
 
         if ($listType === GhDriverWorkspaceService::LIST_PICKUP) {
-            $cutoff = $this->eligibility->eligibleCutoffUtcSql();
             $orders = GhOrder::query()
                 ->whereIn('pickup_driver_id', $driverIds)
-                ->where(function ($q) use ($cutoff) {
-                    $q->where('status', GhOrderStatus::PICKUP)
-                        ->orWhere(function ($later) use ($cutoff) {
-                            $later->where('status', GhOrderStatus::LATER)
-                                ->where('pickup_starts_at', '<', $cutoff);
-                        });
-                })
+                ->where('status', GhOrderStatus::PICKUP)
                 ->with($with)
                 ->orderBy('id')
                 ->get()

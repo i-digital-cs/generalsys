@@ -226,7 +226,7 @@ class Gh09Gh10CorrectiveTest extends TestCase
 
         $adminHtml = $this->actingAs($manager)
             ->withSession(['locale' => 'en'])
-            ->get(route('gh.orders.index', ['tab' => 'daily']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('data-gh-customer-group', false)
             ->assertDontSee('data-gh-card-stack', false)
@@ -245,7 +245,7 @@ class Gh09Gh10CorrectiveTest extends TestCase
         ]], 0);
 
         $driverHtml = $this->actingAs($driver)
-            ->get(route('gh.driver.dashboard', ['tab' => 'daily']))
+            ->get(route('gh.driver.dashboard', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('data-gh-customer-group', false)
             ->assertDontSee('data-gh-card-stack', false)
@@ -274,10 +274,10 @@ class Gh09Gh10CorrectiveTest extends TestCase
                 'group_key' => 'z'.$zone->id,
                 'tasks' => [['order_id' => $a->id, 'task_type' => 'PICKUP']],
             ]],
-        ])->assertForbidden();
+        ])->assertStatus(422);
 
         $this->actingAs($manager)->withSession(['locale' => 'ar'])
-            ->get(route('gh.orders.index', ['tab' => 'daily']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('dir="rtl"', false)
             ->assertSee(__('gh.board.group_expand', [], 'ar'), false);

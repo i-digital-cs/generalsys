@@ -7,6 +7,21 @@
     <div class="card-header bg-transparent"><h2 class="h6 card-title mb-0">{{ __('gh.orders.logistics') }}</h2></div>
     <div class="card-body">
         <div class="row g-3">
+            @if (! empty($canAcceptOrder) && $order->status === GhOrderStatus::ACTION)
+                <div class="col-12">
+                    <form method="post" action="{{ route('gh.orders.accept', $order) }}">
+                        @csrf
+                        <button type="submit" class="btn btn-primary btn-sm">{{ __('gh.board.accept_order') }}</button>
+                    </form>
+                </div>
+            @endif
+
+            @if (! empty($pickupPendingArrangement))
+                <div class="col-12">
+                    <p class="small mb-0">{{ __('gh.errors.pickup_pending_arrangement') }}</p>
+                </div>
+            @endif
+
             @if ($canConfirmPickup && $order->status === GhOrderStatus::PICKUP)
                 <div class="col-12">
                     <h3 class="h6">{{ __('gh.orders.confirm_package_pickup') }}</h3>

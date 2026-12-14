@@ -69,12 +69,12 @@ class OrderManualTransitionTest extends TestCase
         ]);
 
         $this->actingAs($manager)->post(route('gh.orders.manual-status', $order), [
-            'to_status' => GhOrderStatus::PICKUP,
+            'to_status' => GhOrderStatus::ACTION,
             'reason' => 'Eligible window open',
         ])->assertRedirect(route('gh.orders.show', $order));
 
-        $this->assertSame(GhOrderStatus::PICKUP, $order->fresh()->status);
-        $this->assertManualEvent($order->id, GhOrderStatus::LATER, GhOrderStatus::PICKUP, 'MANUAL');
+        $this->assertSame(GhOrderStatus::ACTION, $order->fresh()->status);
+        $this->assertManualEvent($order->id, GhOrderStatus::LATER, GhOrderStatus::ACTION, 'MANUAL');
     }
 
     public function test_early_later_to_pickup_requires_reason_assignment_and_audits(): void
@@ -91,25 +91,18 @@ class OrderManualTransitionTest extends TestCase
         ]);
 
         $this->actingAs($manager)->post(route('gh.orders.manual-status', $order), [
-            'to_status' => GhOrderStatus::PICKUP,
+            'to_status' => GhOrderStatus::ACTION,
             'reason' => 'Customer ready now',
         ])->assertSessionHasErrors('to_status');
 
         $order->forceFill(['pickup_driver_id' => $driver->id])->save();
 
         $this->actingAs($manager)->post(route('gh.orders.manual-status', $order->fresh()), [
-            'to_status' => GhOrderStatus::PICKUP,
-        ])->assertSessionHasErrors('reason');
-
-        $this->actingAs($manager)->post(route('gh.orders.manual-status', $order->fresh()), [
-            'to_status' => GhOrderStatus::PICKUP,
+            'to_status' => GhOrderStatus::ACTION,
             'reason' => 'Customer ready now — early force',
-        ])->assertRedirect();
+        ])->assertSessionHasErrors('to_status');
 
-        $this->assertSame(GhOrderStatus::PICKUP, $order->fresh()->status);
-        $event = $this->assertManualEvent($order->id, GhOrderStatus::LATER, GhOrderStatus::PICKUP, 'MANUAL');
-        $this->assertTrue((bool) ($event->payload['early_force'] ?? false));
-        $this->assertSame((int) $driver->id, (int) ($event->payload['pickup_driver_id'] ?? 0));
+        $this->assertSame(GhOrderStatus::LATER, $order->fresh()->status);
     }
 
     public function test_valid_backward_pickup_to_later_holds_indefinitely_until_resume(): void
@@ -163,7 +156,7 @@ class OrderManualTransitionTest extends TestCase
         $this->assertNotNull($resumeEvent);
 
         $this->assertSame(1, app(GhOrderStateService::class)->promoteEligibleLaterOrders());
-        $this->assertSame(GhOrderStatus::PICKUP, $order->fresh()->status);
+        $this->assertSame(GhOrderStatus::ACTION, $order->fresh()->status);
     }
 
     public function test_pickup_to_working_without_confirmation_denied(): void
@@ -431,7 +424,7 @@ class OrderManualTransitionTest extends TestCase
         $svc = app(GhOrderManualTransitionService::class);
         Carbon::setTestNow(Carbon::parse('2026-11-16 09:00:00', $tz));
         $svc->transition($order->fresh(), $manager, [
-            'to_status' => GhOrderStatus::PICKUP,
+            'to_status' => GhOrderStatus::ACTION,
             'reason' => 'open',
         ]);
         $count = GhOrderEvent::query()
@@ -439,7 +432,7 @@ class OrderManualTransitionTest extends TestCase
             ->where('event_type', GhOrderEventType::MANUAL_STATUS_TRANSITION)
             ->count();
         $svc->transition($order->fresh(), $manager, [
-            'to_status' => GhOrderStatus::PICKUP,
+            'to_status' => GhOrderStatus::ACTION,
             'reason' => 'duplicate',
         ]);
         $this->assertSame(

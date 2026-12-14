@@ -71,7 +71,7 @@ class Gh09Gh10SecondUatCorrectiveTest extends TestCase
         ]], 0);
 
         $board = app(GhOrderBoardService::class);
-        $adminDaily = $this->flatRefs($board->boardForAdmin(['tab' => 'daily']));
+        $adminDaily = $this->flatRefs($board->boardForAdmin(['tab' => 'daily', 'ops_driver_id' => $driver->id]));
         $driverDaily = $this->flatRefs($board->boardForDriver($driver, GhOrderBoardTab::DAILY_MOVEMENT, 1));
         $driverPickup = $this->flatRefs($board->boardForDriver($driver, GhOrderBoardTab::PICKUP, 1));
 
@@ -112,12 +112,12 @@ class Gh09Gh10SecondUatCorrectiveTest extends TestCase
         );
 
         $this->actingAs($driver)
-            ->get(route('gh.driver.dashboard', ['tab' => 'daily']))
+            ->get(route('gh.driver.dashboard', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSeeInOrder(['GH-IMP-006', 'GH-IMP-007'], false);
 
         $this->actingAs($manager)
-            ->get(route('gh.orders.index', ['tab' => 'daily']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSeeInOrder(['GH-IMP-006', 'GH-IMP-007'], false);
     }
@@ -146,7 +146,7 @@ class Gh09Gh10SecondUatCorrectiveTest extends TestCase
         ]], 0);
 
         $html = $this->actingAs($manager)->withSession(['locale' => 'en'])
-            ->get(route('gh.orders.index', ['tab' => 'daily']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('data-gh-customer-group', false)
             ->assertSee('data-expanded="false"', false)
@@ -165,7 +165,7 @@ class Gh09Gh10SecondUatCorrectiveTest extends TestCase
         $this->assertStringNotContainsString('gh-customer-group__rows', $html);
         $this->assertSame(1, substr_count($html, 'data-gh-group-front'));
         $this->assertStringContainsString('data-gh-quick-action', $this->actingAs($driver)
-            ->get(route('gh.driver.dashboard', ['tab' => 'daily']))
+            ->get(route('gh.driver.dashboard', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->getContent());
     }
@@ -205,7 +205,7 @@ class Gh09Gh10SecondUatCorrectiveTest extends TestCase
         ]], 0);
 
         $html = $this->actingAs($driver)
-            ->get(route('gh.driver.dashboard', ['tab' => 'daily']))
+            ->get(route('gh.driver.dashboard', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->getContent();
         $this->assertStringNotContainsString(route('gh.orders.edit', $o, false), $html);

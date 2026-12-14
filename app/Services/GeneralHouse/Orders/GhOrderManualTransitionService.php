@@ -23,8 +23,9 @@ final class GhOrderManualTransitionService
      * @var array<string, list<string>>
      */
     public const MANUAL_MATRIX = [
-        GhOrderStatus::LATER => [GhOrderStatus::PICKUP],
-        GhOrderStatus::PICKUP => [GhOrderStatus::LATER, GhOrderStatus::WORKING],
+        GhOrderStatus::LATER => [GhOrderStatus::ACTION],
+        GhOrderStatus::ACTION => [GhOrderStatus::LATER],
+        GhOrderStatus::PICKUP => [GhOrderStatus::ACTION, GhOrderStatus::LATER, GhOrderStatus::WORKING],
         GhOrderStatus::WORKING => [GhOrderStatus::PICKUP, GhOrderStatus::DELIVERY],
         GhOrderStatus::DELIVERY => [GhOrderStatus::WORKING],
         GhOrderStatus::COMPLETED => [GhOrderStatus::DELIVERY],
@@ -73,11 +74,16 @@ final class GhOrderManualTransitionService
             }
         }
 
-        if ($order->status === GhOrderStatus::LATER && $toStatus === GhOrderStatus::PICKUP) {
+        if ($order->status === GhOrderStatus::LATER && $toStatus === GhOrderStatus::ACTION) {
             if ($order->pickup_driver_id === null) {
                 return __('gh.errors.manual_status_pickup_driver_required');
             }
-            // Early force allowed when ineligible — reason enforced in transition().
+            if (! $this->eligibility->isEligibleForAction($order->pickup_starts_at)) {
+                return __('gh.errors.manual_status_early_action_forbidden');
+            }
+        }
+        if ($order->status === GhOrderStatus::LATER && $toStatus === GhOrderStatus::PICKUP) {
+            return __('gh.errors.manual_status_early_action_forbidden');
         }
 
         if ($order->status === GhOrderStatus::WORKING && $toStatus === GhOrderStatus::DELIVERY) {
@@ -106,10 +112,11 @@ final class GhOrderManualTransitionService
     {
         $rank = [
             GhOrderStatus::LATER => 1,
-            GhOrderStatus::PICKUP => 2,
-            GhOrderStatus::WORKING => 3,
-            GhOrderStatus::DELIVERY => 4,
-            GhOrderStatus::COMPLETED => 5,
+            GhOrderStatus::ACTION => 2,
+            GhOrderStatus::PICKUP => 3,
+            GhOrderStatus::WORKING => 4,
+            GhOrderStatus::DELIVERY => 5,
+            GhOrderStatus::COMPLETED => 6,
             GhOrderStatus::CANCELLED => 0,
         ];
 
@@ -131,8 +138,8 @@ final class GhOrderManualTransitionService
         if ($order->status === GhOrderStatus::CANCELLED) {
             return true;
         }
-        if ($order->status === GhOrderStatus::LATER && $toStatus === GhOrderStatus::PICKUP
-            && ! $this->eligibility->isEligibleForPickup($order->pickup_starts_at)) {
+        if ($order->status === GhOrderStatus::LATER && $toStatus === GhOrderStatus::ACTION
+            && ! $this->eligibility->isEligibleForAction($order->pickup_starts_at)) {
             return true;
         }
 
@@ -202,9 +209,7 @@ final class GhOrderManualTransitionService
 
             $from = $locked->status;
             $backward = $this->isBackward($from, $toStatus);
-            $earlyForce = $from === GhOrderStatus::LATER
-                && $toStatus === GhOrderStatus::PICKUP
-                && ! $this->eligibility->isEligibleForPickup($locked->pickup_starts_at);
+            $earlyForce = false;
 
             $payload = [
                 'source' => 'MANUAL',
@@ -253,7 +258,8 @@ final class GhOrderManualTransitionService
             }
 
             // Demotions that auto-promote could undo → indefinite hold until Resume.
-            $holdAfter = ($from === GhOrderStatus::PICKUP && $toStatus === GhOrderStatus::LATER)
+            $holdAfter = ($from === GhOrderStatus::PICKUP && in_array($toStatus, [GhOrderStatus::LATER, GhOrderStatus::ACTION], true))
+                || ($from === GhOrderStatus::ACTION && $toStatus === GhOrderStatus::LATER)
                 || ($from === GhOrderStatus::DELIVERY && $toStatus === GhOrderStatus::WORKING)
                 || ($from === GhOrderStatus::COMPLETED && $toStatus === GhOrderStatus::DELIVERY);
 
@@ -268,7 +274,7 @@ final class GhOrderManualTransitionService
             }
 
             // Manual forward clears hold (manager chose to advance).
-            $clearHold = ($from === GhOrderStatus::LATER && $toStatus === GhOrderStatus::PICKUP)
+            $clearHold = ($from === GhOrderStatus::LATER && $toStatus === GhOrderStatus::ACTION)
                 || ($from === GhOrderStatus::WORKING && $toStatus === GhOrderStatus::DELIVERY)
                 || ($from === GhOrderStatus::CANCELLED);
 
@@ -363,8 +369,8 @@ final class GhOrderManualTransitionService
         if ($order->picked_up_at !== null) {
             return GhOrderStatus::WORKING;
         }
-        if ($this->eligibility->isEligibleForPickup($order->pickup_starts_at)) {
-            return GhOrderStatus::PICKUP;
+        if ($this->eligibility->isEligibleForAction($order->pickup_starts_at)) {
+            return GhOrderStatus::ACTION;
         }
 
         return GhOrderStatus::LATER;

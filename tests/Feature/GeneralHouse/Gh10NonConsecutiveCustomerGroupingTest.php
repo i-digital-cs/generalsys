@@ -96,7 +96,7 @@ class Gh10NonConsecutiveCustomerGroupingTest extends TestCase
             'position' => (int) $r->position,
         ])->all();
 
-        $board = app(GhOrderBoardService::class)->boardForAdmin(['tab' => 'daily']);
+        $board = app(GhOrderBoardService::class)->boardForAdmin(['tab' => 'daily', 'ops_driver_id' => $driver->id]);
         $cards = collect($board['groups'])->flatMap(fn ($g) => $g['orders'])->values();
         $this->assertSame([1, 2, 3], $cards->pluck('sequence')->all());
         $this->assertSame(
@@ -111,7 +111,7 @@ class Gh10NonConsecutiveCustomerGroupingTest extends TestCase
         $this->assertSame('single', $units[1]['type']);
 
         $adminHtml = $this->actingAs($manager)->withSession(['locale' => 'en'])
-            ->get(route('gh.orders.index', ['tab' => 'daily']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('data-gh-customer-group', false)
             ->assertSee('data-expanded="false"', false)
@@ -127,7 +127,7 @@ class Gh10NonConsecutiveCustomerGroupingTest extends TestCase
         $this->assertStringContainsString((string) $addrA1->fullAddressText() ?: 'gh-order-card__cell--address', $adminHtml);
 
         $driverHtml = $this->actingAs($driver)
-            ->get(route('gh.driver.dashboard', ['tab' => 'daily']))
+            ->get(route('gh.driver.dashboard', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('data-gh-customer-group', false)
             ->assertSee('data-gh-quick-action', false)
@@ -151,7 +151,7 @@ class Gh10NonConsecutiveCustomerGroupingTest extends TestCase
         $this->mk($driver, $zone, $customer, $addr, 'GH-SOLO-01', '2026-11-29 09:00:00');
 
         $html = $this->actingAs($manager)
-            ->get(route('gh.orders.index', ['tab' => 'daily']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('GH-SOLO-01', false)
             ->getContent();

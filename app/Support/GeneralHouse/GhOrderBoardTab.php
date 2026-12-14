@@ -8,8 +8,8 @@ namespace App\Support\GeneralHouse;
  * These are presentation filters — not new persisted order statuses.
  * Mapping to {@see GhOrderStatus} is owned by GhOrderBoardService.
  *
- * GH-04 mandatory order: Later → Action → Daily Movement → Pickup →
- * In Progress → Delivery → Completed.
+ * GH-15A order: Later → Action → Daily Movement → Pickup →
+ * In Progress → Delivery → Completed. Obsolete Attention bookmarks redirect to Pickup.
  */
 final class GhOrderBoardTab
 {
@@ -46,9 +46,34 @@ final class GhOrderBoardTab
         self::COMPLETE,
     ];
 
+    /**
+     * GH-15F: driver workspace tabs. Later, Working, Attention, and Movement History stay hidden.
+     *
+     * @var list<string>
+     */
+    public const DRIVER_VISIBLE = [
+        self::ACTIONS,
+        self::DAILY_MOVEMENT,
+        self::PICKUP,
+        self::DELIVERY,
+        self::COMPLETE,
+    ];
+
+    public static function isHiddenDriverTab(?string $tab): bool
+    {
+        $tab = strtolower(trim((string) $tab));
+
+        return in_array($tab, [self::LATER, self::WORKING], true);
+    }
+
     public static function isValid(string $tab): bool
     {
         return in_array($tab, self::ALL, true);
+    }
+
+    public static function isObsoleteAttention(?string $tab): bool
+    {
+        return strtolower(trim((string) $tab)) === 'attention';
     }
 
     public static function normalize(?string $tab): string
@@ -60,12 +85,11 @@ final class GhOrderBoardTab
             return self::DAILY_MOVEMENT;
         }
 
-        return self::isValid($tab) ? $tab : self::DAILY_MOVEMENT;
-    }
+        // GH-15A: obsolete Attention bookmarks resolve to Pickup.
+        if ($tab === 'attention') {
+            return self::PICKUP;
+        }
 
-    /** Action tab is administrator-only (not shown / not served to drivers). */
-    public static function isAdminOnly(string $tab): bool
-    {
-        return $tab === self::ACTIONS;
+        return self::isValid($tab) ? $tab : self::DAILY_MOVEMENT;
     }
 }

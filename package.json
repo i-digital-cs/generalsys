@@ -6,6 +6,7 @@
         "dev": "vite"
     },
     "devDependencies": {
+        "jsdom": "^24.1.3",
         "laravel-vite-plugin": "^1.2.0",
         "sass": "^1.102.0",
         "vite": "^6.0.11"

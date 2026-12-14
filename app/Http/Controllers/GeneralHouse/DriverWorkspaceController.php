@@ -7,7 +7,6 @@ use App\Http\Requests\GeneralHouse\ReorderGhDriverListRequest;
 use App\Models\GeneralHouse\GhOrder;
 use App\Models\User;
 use App\Services\GeneralHouse\Orders\GhDriverListOrderService;
-use App\Services\GeneralHouse\Orders\GhDriverMovementLogService;
 use App\Services\GeneralHouse\Orders\GhDriverWorkspaceService;
 use App\Services\GeneralHouse\Orders\GhOrderBoardService;
 use App\Services\GeneralHouse\Orders\GhOrderStateService;
@@ -16,13 +15,12 @@ use App\Services\GeneralHouse\Orders\GhPickupEligibilityService;
 use App\Services\GeneralHouse\Payments\GhDriverDeliveryPaymentService;
 use App\Services\GeneralHouse\Payments\GhPaymentBalanceService;
 use App\Support\GeneralHouse\GhAttemptReason;
-use App\Support\GeneralHouse\GhDriverMovementStatus;
-use App\Support\GeneralHouse\GhDriverMovementType;
 use App\Support\GeneralHouse\GhLaunchConfig;
 use App\Support\GeneralHouse\GhOrderAccess;
 use App\Support\GeneralHouse\GhOrderBoardTab;
 use App\Support\GeneralHouse\GhOrderStatus;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\View\View;
@@ -36,24 +34,32 @@ class DriverWorkspaceController extends Controller
         private readonly GhDriverDeliveryPaymentService $driverPayments,
         private readonly GhOrderStateService $states,
         private readonly GhDriverListOrderService $listOrder,
-        private readonly GhDriverMovementLogService $movements,
         private readonly GhOrderBoardService $board,
         private readonly GhOrderWarningService $orderWarnings,
     ) {}
 
-    public function dashboard(Request $request): View
+    public function dashboard(Request $request): View|RedirectResponse
     {
         $user = $request->user();
         abort_unless(GhOrderAccess::mayUseDriverWorkspace($user), 403);
 
+        if (GhOrderBoardTab::isObsoleteAttention($request->query('tab'))) {
+            return redirect()->route('gh.driver.dashboard', ['tab' => GhOrderBoardTab::PICKUP]);
+        }
+        if (GhOrderBoardTab::isHiddenDriverTab($request->query('tab'))) {
+            return redirect()->route('gh.driver.dashboard', ['tab' => GhOrderBoardTab::DAILY_MOVEMENT]);
+        }
         $tab = GhOrderBoardTab::normalize((string) $request->query('tab', GhOrderBoardTab::PICKUP));
-        abort_if(GhOrderBoardTab::isAdminOnly($tab), 403);
+        $mode = strtolower(trim((string) $request->query('mode', '')));
         $page = max(1, (int) $request->query('page', 1));
         $tz = (string) config('general_house.timezone', 'Asia/Dubai');
+        $board = ($mode === 'sequence' && $tab === GhOrderBoardTab::DAILY_MOVEMENT)
+            ? $this->board->boardForDriverGlobalSequencing($user)
+            : $this->board->boardForDriver($user, $tab, $page);
 
         return view('gh.driver.dashboard', [
             'driver' => $user,
-            'board' => $this->board->boardForDriver($user, $tab, $page),
+            'board' => $board,
             'business_date' => now($tz)->toDateString(),
             'timezone' => $tz,
             'displayTz' => $tz,
@@ -66,8 +72,7 @@ class DriverWorkspaceController extends Controller
         abort_unless(GhOrderAccess::mayUseDriverWorkspace($user), 403);
         $this->workspace->assertCanOpenTask($user, $order, 'pickup');
 
-        if ($order->status === GhOrderStatus::LATER) {
-            // Promotes to PICKUP only when inside the eligibility window; otherwise a no-op.
+        if (in_array($order->status, [GhOrderStatus::LATER, GhOrderStatus::ACTION], true)) {
             $order = $this->states->reevaluatePrePickupStatus($order, $user);
         }
 
@@ -87,8 +92,10 @@ class DriverWorkspaceController extends Controller
             'order' => $order,
             'notYetEligible' => $this->workspace->pickupUnavailableNotice($order, $displayTz),
             'displayTz' => $displayTz,
-            'canConfirm' => GhOrderAccess::mayConfirmPickup($user, $order) && $isPickup,
-            'canFail' => GhOrderAccess::mayRecordPickupAttempt($user, $order) && $isPickup,
+            'canConfirm' => GhOrderAccess::mayConfirmPickup($user, $order) && $isPickup
+                && $this->workspace->pickupUnavailableNotice($order, $displayTz) === null,
+            'canFail' => GhOrderAccess::mayRecordPickupAttempt($user, $order) && $isPickup
+                && $this->workspace->pickupUnavailableNotice($order, $displayTz) === null,
             'failReasons' => GhAttemptReason::PICKUP,
             'expectedPaymentMethod' => null,
             'warnings' => $this->orderWarnings->forOrder($order, GhOrderWarningService::AUDIENCE_DRIVER),
@@ -104,14 +111,15 @@ class DriverWorkspaceController extends Controller
         abort_unless(GhOrderAccess::mayUseDriverWorkspace($user), 403);
         $this->workspace->assertCanOpenTask($user, $order, 'pickup');
 
-        if ($order->status === GhOrderStatus::LATER) {
+        if (in_array($order->status, [GhOrderStatus::LATER, GhOrderStatus::ACTION], true)) {
             $order = $this->states->reevaluatePrePickupStatus($order, $user);
         }
 
         $order->loadMissing(['customer']);
         $displayTz = $this->eligibility->displayTimezone($order->timezone);
         $canConfirm = GhOrderAccess::mayConfirmPickup($user, $order)
-            && $order->status === GhOrderStatus::PICKUP;
+            && $order->status === GhOrderStatus::PICKUP
+            && $this->workspace->pickupUnavailableNotice($order, $displayTz) === null;
 
         return response()->json([
             'ok' => true,
@@ -266,28 +274,12 @@ class DriverWorkspaceController extends Controller
         ]);
     }
 
-    public function history(Request $request): View
+    public function history(Request $request): RedirectResponse
     {
-        $user = $request->user();
-        abort_unless(GhOrderAccess::mayUseDriverWorkspace($user), 403);
+        abort_unless(GhOrderAccess::mayUseDriverWorkspace($request->user()), 403);
 
-        $filters = [
-            'q' => $request->string('q')->toString() ?: null,
-            'type' => $request->string('type')->toString() ?: null,
-            'status' => $request->string('status')->toString() ?: null,
-            'date_from' => $request->string('date_from')->toString() ?: null,
-            'date_to' => $request->string('date_to')->toString() ?: null,
-        ];
-
-        $rows = $this->movements->paginateForDriver($user, $filters);
-
-        return view('gh.driver.history', [
-            'rows' => $rows,
-            'filters' => $filters,
-            'movementTypes' => GhDriverMovementType::ALL,
-            'movementStatuses' => GhDriverMovementStatus::ALL,
-            'displayTz' => (string) config('general_house.timezone', 'Asia/Dubai'),
-            'hasActiveSearch' => filled($filters['q'] ?? null),
+        return redirect()->route('gh.driver.dashboard', [
+            'tab' => GhOrderBoardTab::DAILY_MOVEMENT,
         ]);
     }
 }

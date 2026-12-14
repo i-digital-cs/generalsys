@@ -4,6 +4,7 @@
     $label = $label ?? __('gh.order_status.'.$status);
     $modifier = match ($status) {
         'LATER' => 'later',
+        'ACTION' => 'action',
         'PICKUP' => 'pickup',
         'WORKING' => 'working',
         'DELIVERY' => 'delivery',

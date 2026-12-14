@@ -107,7 +107,7 @@ class EmployeeService
     {
         $roles = $actor?->isAssistant()
             ? [User::ROLE_EMPLOYEE, User::ROLE_DRIVER, User::ROLE_TEAM_LEADER]
-            : [User::ROLE_EMPLOYEE, User::ROLE_DRIVER, User::ROLE_TEAM_LEADER, User::ROLE_ACCOUNTANT, User::ROLE_ASSISTANT, User::ROLE_SALES];
+            : [User::ROLE_EMPLOYEE, User::ROLE_DRIVER, User::ROLE_TEAM_LEADER, User::ROLE_ACCOUNTANT, User::ROLE_ASSISTANT, User::ROLE_SALES, User::ROLE_CUSTOMER_CARE];
 
         return User::query()
             ->with(['profile', 'teamLeaders'])

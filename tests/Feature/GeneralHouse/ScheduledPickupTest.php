@@ -97,7 +97,7 @@ class ScheduledPickupTest extends TestCase
             'scheduled_delivery_at' => '2026-11-06 18:00',
             'pickup_driver_id' => $driver->id,
         ])->assertRedirect();
-        $this->assertSame(GhOrderStatus::PICKUP, GhOrder::query()->latest('id')->firstOrFail()->status);
+        $this->assertSame(GhOrderStatus::ACTION, GhOrder::query()->latest('id')->firstOrFail()->status);
         Carbon::setTestNow();
     }
 

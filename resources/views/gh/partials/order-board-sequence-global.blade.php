@@ -16,29 +16,17 @@
         @endif
     </div>
     <div class="d-flex flex-wrap gap-2 align-items-center">
-        <form method="get" class="d-flex flex-wrap gap-2 align-items-end">
-            <input type="hidden" name="tab" value="daily">
-            <input type="hidden" name="mode" value="sequence">
-            <div>
-                <label class="form-label mb-0 small" for="sequence_driver_user_id">{{ __('gh.board.sequence_driver_filter') }}</label>
-                <select id="sequence_driver_user_id" name="sequence_driver_user_id" class="form-select form-select-sm" onchange="this.form.submit()">
-                    <option value="">{{ __('gh.board.sequence_all_drivers') }}</option>
-                    @foreach ($board['sequence_drivers'] ?? [] as $driver)
-                        <option value="{{ $driver->id }}" @selected((int) $filterDriverId === (int) $driver->id)>
-                            {{ $driver->localizedName() }}
-                        </option>
-                    @endforeach
-                </select>
-            </div>
-        </form>
-        @if ($canMutate)
+        @if (($board['role'] ?? '') !== 'driver')
+            <input type="hidden" name="ops_driver_id" value="{{ $filterDriverId }}">
+        @endif
+        @if ($canMutate && ($board['role'] ?? '') !== 'driver')
             <button type="button" class="btn btn-outline-secondary btn-sm" data-gh-sequence-undo
                     @disabled(empty($board['undo_available']))>
                 {{ __('gh.board.sequence_undo') }}
             </button>
         @endif
         <a class="gh-board-btn gh-board-btn--ghost btn-sm"
-           href="{{ route('gh.orders.index', ['tab' => 'daily']) }}">{{ __('gh.board.exit_sequence') }}</a>
+           href="{{ ($board['role'] ?? '') === 'driver' ? route('gh.driver.dashboard', ['tab' => 'daily']) : route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $filterDriverId]) }}">{{ __('gh.board.exit_sequence') }}</a>
     </div>
 </div>
 
@@ -56,9 +44,59 @@
         data-stale-message="{{ __('gh.driver.reorder_stale') }}"
         data-saved-label="{{ __('gh.board.sequence_saved') }}"
         data-saving-label="{{ __('gh.board.sequence_saving') }}"
+        data-pending-place-message="{{ __('gh.board.sequence_pending_must_place') }}"
+        data-empty-save-message="{{ __('gh.board.sequence_empty_cannot_save') }}"
     @endif
 >
     <span class="small text-body-secondary" data-seq-status></span>
+
+    @if (! empty($board['pending_tasks']))
+        <section class="gh-pending-arrangement-tray mb-2" data-gh-pending-tray>
+            <header class="gh-board-area-head d-flex align-items-center gap-2">
+                <h3 class="gh-board-area-title h6 mb-0">{{ __('gh.board.pending_arrangement') }}</h3>
+                <span class="gh-board-area-count num-ltr">{{ count($board['pending_tasks']) }}</span>
+            </header>
+            <p class="small text-body-secondary mb-2">{{ __('gh.board.sequence_pending_place_hint') }}</p>
+            <div class="gh-board-area-list" @if ($canMutate) data-gh-sortable @endif>
+                @foreach ($board['pending_tasks'] as $card)
+                    <div class="gh-board-area-item is-pending-arrangement"
+                         @if ($canMutate)
+                             data-sort-item
+                             data-pending="1"
+                             data-task-key="{{ $card['task_key'] }}"
+                             data-order-id="{{ $card['id'] }}"
+                             data-task-type="{{ $card['task_type'] }}"
+                             data-group-key="{{ $card['sequence_group_key'] ?? '' }}"
+                         @endif>
+                        @if ($canMutate)
+                            <div class="gh-board-sort-controls">
+                                <button type="button" class="gh-board-sort-btn" data-sort-up
+                                        aria-label="{{ __('gh.board.move_up') }}">
+                                    <i class="bi bi-chevron-up" aria-hidden="true"></i>
+                                </button>
+                                <span class="hp-driver-sort-handle" data-sort-handle role="button" tabindex="0"
+                                      title="{{ __('gh.board.sort_handle') }}"
+                                      aria-label="{{ __('gh.board.sort_handle') }}">
+                                    <i class="bi bi-grip-vertical" aria-hidden="true"></i>
+                                </span>
+                                <button type="button" class="gh-board-sort-btn" data-sort-down
+                                        aria-label="{{ __('gh.board.move_down') }}">
+                                    <i class="bi bi-chevron-down" aria-hidden="true"></i>
+                                </button>
+                                <button type="button" class="btn btn-sm btn-warning" data-pending-place>
+                                    {{ __('gh.board.sequence_place_pending') }}
+                                </button>
+                            </div>
+                        @endif
+                        <div class="gh-board-area-item__body min-w-0">
+                            <span class="badge text-bg-warning">{{ __('gh.board.pending_arrangement') }}</span>
+                            @include('gh.partials.order-card', ['card' => $card, 'role' => ($board['role'] ?? 'admin')])
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+        </section>
+    @endif
 
     <div class="gh-sequence-groups" @if ($canMutate) data-gh-sequence-groups @endif>
         @forelse ($groups as $group)
@@ -79,7 +117,10 @@
                     <h3 class="gh-board-area-title h6 mb-0">{{ $group['name'] }}</h3>
                     <span class="gh-board-area-count num-ltr">{{ $group['count'] }}</span>
                 </header>
-                <div class="gh-board-area-list" @if ($canMutate) data-gh-sortable @endif>
+                <div class="gh-sequence-drop-target gh-board-area-list" @if ($canMutate) data-gh-sortable data-gh-sequence-drop @endif>
+                    @if ($canMutate && (int) $group['count'] === 0)
+                        <p class="small text-body-secondary mb-0 gh-sequence-drop-hint">{{ __('gh.board.sequence_drop_here') }}</p>
+                    @endif
                     @foreach ($group['orders'] as $card)
                         <div class="gh-board-area-item"
                              @if ($canMutate)

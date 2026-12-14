@@ -127,6 +127,12 @@ class GhOrder extends Model
         return $this->hasMany(GhOrderEvent::class, 'order_id')->orderByDesc('occurred_at')->orderByDesc('id');
     }
 
+    public function acceptance(): HasOne
+    {
+        return $this->hasOne(GhOpsTaskAcceptance::class, 'order_id')
+            ->where('task_type', 'PICKUP');
+    }
+
     public function receivedLines(): HasMany
     {
         return $this->hasMany(GhOrderReceivedLine::class, 'order_id')->orderBy('sort_order')->orderBy('id');

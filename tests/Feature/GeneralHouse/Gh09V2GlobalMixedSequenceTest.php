@@ -7,7 +7,9 @@ use App\Models\GeneralHouse\GhCustomerAddress;
 use App\Models\GeneralHouse\GhOrder;
 use App\Models\GeneralHouse\GhZone;
 use App\Models\User;
+use App\Models\ValuationAssignment;
 use App\Services\GeneralHouse\Orders\GhOpsGlobalSequenceService;
+use App\Support\AppModule;
 use App\Support\GeneralHouse\GhOpsTaskType;
 use App\Support\GeneralHouse\GhOrderStatus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -50,13 +52,14 @@ class Gh09V2GlobalMixedSequenceTest extends TestCase
     public function test_daily_shows_reorder_and_allows_mode_sequence(): void
     {
         $manager = User::factory()->manager()->create();
+        $driver = User::factory()->driver()->create();
         $this->actingAs($manager)
-            ->get(route('gh.orders.index', ['tab' => 'daily']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee(__('gh.board.reorder_orders'), false);
 
         $this->actingAs($manager)
-            ->get(route('gh.orders.index', ['tab' => 'daily', 'mode' => 'sequence']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'mode' => 'sequence', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('data-gh-global-mixed', false);
     }
@@ -162,7 +165,7 @@ class Gh09V2GlobalMixedSequenceTest extends TestCase
         $this->assertSame(GhOpsTaskType::PICKUP, $mixed[1]['task_type']);
     }
 
-    public function test_care_and_driver_cannot_mutate(): void
+    public function test_care_and_driver_may_mutate_own_eligible_tasks(): void
     {
         $care = User::factory()->customerCare()->create();
         $driver = User::factory()->driver()->create();
@@ -175,8 +178,10 @@ class Gh09V2GlobalMixedSequenceTest extends TestCase
                 'tasks' => [['order_id' => $order->id, 'task_type' => 'PICKUP']],
             ]],
         ];
-        $this->actingAs($care)->postJson(route('gh.orders.sequence.apply'), $payload)->assertForbidden();
-        $this->actingAs($driver)->postJson(route('gh.orders.sequence.apply'), $payload)->assertForbidden();
+        ValuationAssignment::query()->create(['user_id' => $care->id, 'module' => AppModule::SERVICE]);
+        $this->actingAs($care->fresh())->postJson(route('gh.orders.sequence.apply'), $payload)->assertOk();
+        $payload['expected_revision'] = 1;
+        $this->actingAs($driver)->postJson(route('gh.orders.sequence.apply'), $payload)->assertOk();
     }
 
     public function test_stale_revision_conflict_and_undo(): void
@@ -224,8 +229,8 @@ class Gh09V2GlobalMixedSequenceTest extends TestCase
         $response = $this->actingAs($manager)
             ->get(route('gh.orders.index', ['tab' => 'pickup', 'mode' => 'sequence']));
         $response->assertRedirect();
-        $this->assertStringContainsString('tab=daily', $response->headers->get('Location'));
-        $this->assertStringContainsString('mode=sequence', $response->headers->get('Location'));
+        $this->assertStringContainsString('tab=pickup', $response->headers->get('Location'));
+        $this->assertStringNotContainsString('mode=sequence', (string) $response->headers->get('Location'));
     }
 
     private function pickup(User $driver, GhZone $zone, int $n): GhOrder

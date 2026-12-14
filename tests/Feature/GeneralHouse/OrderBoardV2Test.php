@@ -57,7 +57,7 @@ class OrderBoardV2Test extends TestCase
             ->assertOk()
             ->assertSee(__('gh.board.tabs.later'), false)
             ->assertSee(__('gh.board.tabs.actions'), false)
-            ->assertSee(__('gh.board.tabs.daily'), false)
+            ->assertDontSee(__('gh.board.tabs.daily'), false)
             ->assertSee(__('gh.board.tabs.pickup'), false)
             ->assertSee(__('gh.board.tabs.working'), false)
             ->assertSee(__('gh.board.tabs.delivery'), false)
@@ -67,7 +67,14 @@ class OrderBoardV2Test extends TestCase
             ->getContent();
 
         $tabKeys = collect(app(GhOrderBoardService::class)->boardForAdmin(['tab' => 'pickup'])['tabs'])->pluck('key')->all();
-        $this->assertSame(GhOrderBoardTab::ALL, $tabKeys);
+        $this->assertSame([
+            GhOrderBoardTab::LATER,
+            GhOrderBoardTab::ACTIONS,
+            GhOrderBoardTab::PICKUP,
+            GhOrderBoardTab::WORKING,
+            GhOrderBoardTab::DELIVERY,
+            GhOrderBoardTab::COMPLETE,
+        ], $tabKeys);
 
         $this->assertStringContainsString('gh-order-card', $html);
         $this->assertStringContainsString('gh-board-area', $html);
@@ -107,14 +114,10 @@ class OrderBoardV2Test extends TestCase
             ->assertSee('GH-ORD-000010', false)
             ->assertDontSee('GH-ORD-000011', false);
 
-        $workingHtml = $this->actingAs($driverA)
+        $this->actingAs($driverA)
             ->get(route('gh.driver.dashboard', ['tab' => 'working']))
-            ->assertOk()
-            ->assertSee('GH-ORD-000012', false)
-            ->assertSee(__('gh.board.working_readonly_hint'), false)
-            ->getContent();
+            ->assertRedirect(route('gh.driver.dashboard', ['tab' => 'daily']));
 
-        $this->assertStringContainsString('is-readonly', $workingHtml);
         $this->assertSame($mine->pickup_driver_id, $driverA->id);
         $this->assertSame($theirs->pickup_driver_id, $driverB->id);
         $this->assertSame($working->status, GhOrderStatus::WORKING);
@@ -264,7 +267,7 @@ class OrderBoardV2Test extends TestCase
         $this->assertSame(1, preg_match_all('/gh-uae-badge--board/', $en));
     }
 
-    public function test_admin_sortable_binds_when_driver_filtered_and_driver_cannot_reorder(): void
+    public function test_admin_sortable_binds_when_driver_filtered_and_driver_may_reorder(): void
     {
         $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
@@ -272,17 +275,18 @@ class OrderBoardV2Test extends TestCase
         $a = $this->makeOrder($zone, $driver, GhOrderStatus::PICKUP, 'GH-ORD-SORT01');
         $b = $this->makeOrder($zone, $driver, GhOrderStatus::PICKUP, 'GH-ORD-SORT02');
         $c = $this->makeOrder($zone, $driver, GhOrderStatus::PICKUP, 'GH-ORD-SORT03');
+        $today = Carbon::now('Asia/Dubai')->startOfDay();
         $a->forceFill([
-            'pickup_starts_at' => Carbon::now('UTC')->addHours(1),
-            'pickup_ends_at' => Carbon::now('UTC')->addHours(3),
+            'pickup_starts_at' => $today->copy()->setTime(10, 0)->utc(),
+            'pickup_ends_at' => $today->copy()->setTime(12, 0)->utc(),
         ])->save();
         $b->forceFill([
-            'pickup_starts_at' => Carbon::now('UTC')->addHours(2),
-            'pickup_ends_at' => Carbon::now('UTC')->addHours(4),
+            'pickup_starts_at' => $today->copy()->setTime(11, 0)->utc(),
+            'pickup_ends_at' => $today->copy()->setTime(13, 0)->utc(),
         ])->save();
         $c->forceFill([
-            'pickup_starts_at' => Carbon::now('UTC')->addHours(3),
-            'pickup_ends_at' => Carbon::now('UTC')->addHours(5),
+            'pickup_starts_at' => $today->copy()->setTime(12, 0)->utc(),
+            'pickup_ends_at' => $today->copy()->setTime(14, 0)->utc(),
         ])->save();
 
         $driverHtml = $this->actingAs($driver)
@@ -296,6 +300,7 @@ class OrderBoardV2Test extends TestCase
             ->get(route('gh.orders.index', [
                 'tab' => 'daily',
                 'mode' => 'sequence',
+                'ops_driver_id' => $driver->id,
                 'sequence_driver_user_id' => $driver->id,
             ]))
             ->assertOk()
@@ -328,7 +333,10 @@ class OrderBoardV2Test extends TestCase
 
         $this->actingAs($driver)
             ->postJson(route('gh.orders.sequence.apply'), $applyPayload)
-            ->assertForbidden();
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $applyPayload['expected_revision'] = 1;
 
         $this->actingAs($manager)
             ->postJson(route('gh.orders.sequence.apply'), $applyPayload)
@@ -386,8 +394,7 @@ class OrderBoardV2Test extends TestCase
 
         $this->actingAs($driver)
             ->get(route('gh.driver.dashboard', ['tab' => 'working']))
-            ->assertOk()
-            ->assertSee('GH-ORD-MOVE01', false);
+            ->assertRedirect(route('gh.driver.dashboard', ['tab' => 'daily']));
 
         $this->actingAs($driver)
             ->get(route('gh.driver.dashboard', ['tab' => 'pickup']))

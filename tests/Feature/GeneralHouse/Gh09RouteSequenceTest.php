@@ -102,16 +102,16 @@ class Gh09RouteSequenceTest extends TestCase
         $b1 = $this->pickup($d2, $zone, 1);
 
         $this->actingAs($manager)
-            ->get(route('gh.orders.index', ['tab' => 'pickup', 'mode' => 'sequence']))
-            ->assertRedirect(route('gh.orders.index', ['tab' => 'daily', 'mode' => 'sequence']));
+            ->get(route('gh.orders.index', ['tab' => 'pickup', 'mode' => 'sequence', 'ops_driver_id' => $d1->id]))
+            ->assertRedirect(route('gh.orders.index', ['tab' => 'daily', 'mode' => 'sequence', 'ops_driver_id' => $d1->id]));
 
         $html = $this->actingAs($manager)
-            ->get(route('gh.orders.index', ['tab' => 'daily', 'mode' => 'sequence']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'mode' => 'sequence', 'ops_driver_id' => $d1->id]))
             ->assertOk()
             ->getContent();
         $this->assertStringContainsString('data-gh-global-mixed', $html);
         $this->assertStringContainsString($a1->reference, $html);
-        $this->assertStringContainsString($b1->reference, $html);
+        $this->assertStringNotContainsString($b1->reference, $html);
 
         $key = 'z'.$zone->id;
         $this->actingAs($manager)->postJson(route('gh.orders.sequence.apply'), [
@@ -179,14 +179,14 @@ class Gh09RouteSequenceTest extends TestCase
             'groups' => [['group_key' => 'z'.$zone->id, 'order_ids' => [$assigned->id]]],
         ];
 
-        $this->actingAs($care)->postJson(route('gh.orders.sequence.apply'), $payload)->assertForbidden();
-        $this->actingAs($driver)->postJson(route('gh.orders.sequence.apply'), $payload)->assertForbidden();
+        $this->actingAs($care)->postJson(route('gh.orders.sequence.apply'), $payload)->assertOk();
+        $payload['expected_revision'] = 1;
+        $this->actingAs($driver)->postJson(route('gh.orders.sequence.apply'), $payload)->assertOk();
 
         $html = $this->actingAs($manager)
-            ->get(route('gh.orders.index', ['tab' => 'daily', 'mode' => 'sequence']))
+            ->get(route('gh.orders.index', ['tab' => 'pickup']))
             ->assertOk()
             ->getContent();
-        $this->assertStringContainsString(__('gh.board.sequence_unassigned'), $html);
         $this->assertStringContainsString($unassigned->reference, $html);
     }
 

@@ -13,7 +13,6 @@ use App\Support\GeneralHouse\GhOrderStatus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 /**
@@ -53,13 +52,19 @@ class OrderBoardDailyMovementTest extends TestCase
             ->get(route('gh.orders.index'))
             ->assertOk();
         $enKeys = collect(app(GhOrderBoardService::class)->boardForAdmin()['tabs'])->pluck('key')->all();
-        $this->assertSame(GhOrderBoardTab::ALL, $enKeys);
+        $this->assertSame([
+            GhOrderBoardTab::LATER,
+            GhOrderBoardTab::ACTIONS,
+            GhOrderBoardTab::PICKUP,
+            GhOrderBoardTab::WORKING,
+            GhOrderBoardTab::DELIVERY,
+            GhOrderBoardTab::COMPLETE,
+        ], $enKeys);
         $enHtml = $en->getContent();
         preg_match_all('/gh-board-tab-label">([^<]+)</', $enHtml, $enLabels);
         $this->assertSame([
             'Later',
             'Action',
-            'Daily Movement',
             'Pickup',
             'In Progress',
             'Delivery',
@@ -72,7 +77,8 @@ class OrderBoardDailyMovementTest extends TestCase
             ->assertSee('dir="rtl"', false)
             ->assertSee('لاحقاً', false)
             ->assertSee('أكشن', false)
-            ->assertSee('الحركة اليومية', false)
+            ->assertDontSee('تنبيهات', false)
+            ->assertDontSee('الحركة اليومية', false)
             ->assertSee('قيد العمل', false)
             ->assertSee('مكتمل', false);
 
@@ -80,17 +86,17 @@ class OrderBoardDailyMovementTest extends TestCase
             ->pluck('key')
             ->all();
         $this->assertSame([
-            GhOrderBoardTab::LATER,
+            GhOrderBoardTab::ACTIONS,
             GhOrderBoardTab::DAILY_MOVEMENT,
             GhOrderBoardTab::PICKUP,
-            GhOrderBoardTab::WORKING,
             GhOrderBoardTab::DELIVERY,
             GhOrderBoardTab::COMPLETE,
         ], $driverTabs);
-        $this->assertNotContains(GhOrderBoardTab::ACTIONS, $driverTabs);
+        $this->assertContains(GhOrderBoardTab::ACTIONS, $driverTabs);
+        $this->assertNotContains('attention', $driverTabs);
     }
 
-    public function test_action_tab_is_admin_only(): void
+    public function test_action_tab_remains_and_obsolete_attention_redirects_to_pickup(): void
     {
         $manager = User::factory()->manager()->create();
         $driver = User::factory()->driver()->create();
@@ -104,14 +110,22 @@ class OrderBoardDailyMovementTest extends TestCase
         $this->actingAs($manager)
             ->get(route('gh.orders.index', ['tab' => 'actions']))
             ->assertOk()
-            ->assertSee(__('gh.board.tabs.actions'), false);
+            ->assertSee(__('gh.board.tabs.actions'), false)
+            ->assertDontSee('Attention', false);
+
+        $attention = $this->actingAs($manager)
+            ->get(route('gh.orders.index', ['tab' => 'attention', 'ops_driver_id' => $driver->id]));
+        $attention->assertRedirect();
+        $location = (string) $attention->headers->get('Location');
+        $this->assertStringContainsString('tab=pickup', $location);
+        $this->assertStringContainsString('ops_driver_id='.$driver->id, $location);
 
         $this->actingAs($driver)
             ->get(route('gh.driver.dashboard', ['tab' => 'actions']))
-            ->assertForbidden();
-
-        $this->expectException(HttpException::class);
-        app(GhOrderBoardService::class)->boardForDriver($driver, GhOrderBoardTab::ACTIONS, 1);
+            ->assertOk();
+        $this->actingAs($driver)
+            ->get(route('gh.driver.dashboard', ['tab' => 'attention']))
+            ->assertRedirect(route('gh.driver.dashboard', ['tab' => 'pickup']));
     }
 
     public function test_daily_movement_dubai_day_boundaries_and_dedupe(): void
@@ -185,14 +199,17 @@ class OrderBoardDailyMovementTest extends TestCase
             'pickup_ends_at' => Carbon::parse('2026-11-15 02:00:00', 'Asia/Dubai')->utc(),
         ]);
 
-        $board = app(GhOrderBoardService::class)->boardForAdmin(['tab' => GhOrderBoardTab::DAILY_MOVEMENT]);
+        $board = app(GhOrderBoardService::class)->boardForAdmin([
+            'tab' => GhOrderBoardTab::DAILY_MOVEMENT,
+            'ops_driver_id' => $driver->id,
+        ]);
         $ids = collect($board['groups'])->flatMap(fn ($g) => collect($g['orders'])->pluck('id'))->all();
         $counts = collect($board['tabs'])->pluck('count', 'key');
 
         $this->assertContains($pickupToday->id, $ids);
         $this->assertContains($deliveryToday->id, $ids);
         $this->assertContains($bothToday->id, $ids);
-        $this->assertContains($completedToday->id, $ids);
+        $this->assertNotContains($completedToday->id, $ids);
         $this->assertContains($afterDubaiMidnight->id, $ids);
         $this->assertNotContains($yesterdayOnly->id, $ids);
         $this->assertNotContains($tomorrowOnly->id, $ids);
@@ -200,7 +217,6 @@ class OrderBoardDailyMovementTest extends TestCase
         $this->assertSame(count($ids), (int) $counts[GhOrderBoardTab::DAILY_MOVEMENT]);
         $this->assertSame($board['total'], (int) $counts[GhOrderBoardTab::DAILY_MOVEMENT]);
 
-        // Overdue yesterday pickup remains on Pickup + Action.
         $overdue = $this->makeOrder([
             'status' => GhOrderStatus::PICKUP,
             'pickup_driver_id' => $driver->id,
@@ -210,12 +226,14 @@ class OrderBoardDailyMovementTest extends TestCase
         $pickupTab = app(GhOrderBoardService::class)->boardForAdmin(['tab' => GhOrderBoardTab::PICKUP]);
         $pickupIds = collect($pickupTab['groups'])->flatMap(fn ($g) => collect($g['orders'])->pluck('id'))->all();
         $this->assertContains($overdue->id, $pickupIds);
+        $dailyAfter = app(GhOrderBoardService::class)->boardForAdmin([
+            'tab' => GhOrderBoardTab::DAILY_MOVEMENT,
+            'ops_driver_id' => $driver->id,
+        ]);
+        $dailyIds = collect($dailyAfter['groups'])->flatMap(fn ($g) => collect($g['orders'])->pluck('id'))->all();
+        $this->assertNotContains($overdue->id, $dailyIds);
 
-        $actionTab = app(GhOrderBoardService::class)->boardForAdmin(['tab' => GhOrderBoardTab::ACTIONS]);
-        $actionIds = collect($actionTab['groups'])->flatMap(fn ($g) => collect($g['orders'])->pluck('id'))->all();
-        $this->assertContains($overdue->id, $actionIds);
-
-        $this->actingAs($manager)->get(route('gh.orders.index', ['tab' => 'all']))
+        $this->actingAs($manager)->get(route('gh.orders.index', ['tab' => 'all', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee($pickupToday->reference, false)
             ->assertDontSee($tomorrowOnly->reference, false);

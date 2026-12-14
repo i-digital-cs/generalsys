@@ -10,8 +10,6 @@ use App\Support\GeneralHouse\GhAssignmentResponsibility;
 use App\Support\GeneralHouse\GhDriverMovementStatus;
 use App\Support\GeneralHouse\GhDriverMovementType;
 use App\Support\GeneralHouse\GhOrderStatus;
-use Illuminate\Contracts\Pagination\LengthAwarePaginator;
-use Illuminate\Pagination\LengthAwarePaginator as Paginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
@@ -21,32 +19,6 @@ use Illuminate\Support\Collection;
  */
 class GhDriverMovementLogService
 {
-    /**
-     * @param  array{
-     *   q?: string|null,
-     *   type?: string|null,
-     *   status?: string|null,
-     *   date_from?: string|null,
-     *   date_to?: string|null,
-     *   per_page?: int,
-     * }  $filters
-     * @return LengthAwarePaginator<int, GhDriverMovement>
-     */
-    public function paginateForDriver(User $driver, array $filters = []): LengthAwarePaginator
-    {
-        $perPage = max(1, min(50, (int) ($filters['per_page'] ?? 25)));
-        $page = max(1, (int) request()->integer('page', 1));
-
-        $all = $this->movementsForDriver($driver, $filters);
-        $total = $all->count();
-        $slice = $all->slice(($page - 1) * $perPage, $perPage)->values();
-
-        return new Paginator($slice, $total, $perPage, $page, [
-            'path' => request()->url(),
-            'query' => request()->query(),
-        ]);
-    }
-
     /**
      * @param  array{
      *   q?: string|null,

@@ -528,6 +528,13 @@ body.hp-driver-sorting {
     overflow: visible;
 }
 
+.gh-sequence-drop-target {
+    min-height: 3.25rem;
+    padding: .35rem;
+    border: 1px dashed #94a3b8;
+    border-radius: .5rem;
+}
+
 @container gh-board (min-width: 40rem) {
     .gh-board-area-list {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -852,6 +859,20 @@ body.hp-driver-sorting {
     opacity: .92;
 }
 
+.gh-order-card.is-pending-arrangement,
+.gh-board-area-item.is-pending-arrangement,
+.gh-pending-arrangement-tray {
+    background: #fff7ed;
+    border: 2px solid #f59e0b;
+    border-radius: .65rem;
+    padding: .45rem .55rem;
+}
+
+.gh-pending-arrangement-badge {
+    background: #f59e0b;
+    color: #1f2937;
+}
+
 // Reference at inline-start (RTL = right); status/badges at opposite end.
 .gh-order-card__head {
     display: flex;
@@ -930,6 +951,12 @@ body.hp-driver-sorting {
     background: #e5e7eb;
     color: #1f2937;
     border-color: #d1d5db;
+}
+
+.gh-status-badge--action {
+    background: #fde68a;
+    color: #78350f;
+    border-color: #f59e0b;
 }
 
 .gh-status-badge--pickup {
@@ -1025,8 +1052,7 @@ body.hp-driver-sorting {
         flex-wrap: nowrap;
     }
 
-    .hp-driver-task .card-body,
-    .hp-driver-movement .card-body {
+    .hp-driver-task .card-body {
         padding: .75rem .8rem;
     }
 }

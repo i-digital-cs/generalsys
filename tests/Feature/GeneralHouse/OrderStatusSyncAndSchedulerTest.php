@@ -65,9 +65,7 @@ class OrderStatusSyncAndSchedulerTest extends TestCase
 
         $this->actingAs($driver)
             ->get(route('gh.driver.dashboard', ['tab' => 'working']))
-            ->assertOk()
-            ->assertSee($order->reference, false)
-            ->assertSee(__('gh.order_status.WORKING'), false);
+            ->assertRedirect(route('gh.driver.dashboard', ['tab' => 'daily']));
     }
 
     public function test_same_day_promotion_uses_actual_pickup_day_not_scheduled_pickup_window(): void

@@ -81,7 +81,14 @@ class GhOrderAssignmentService
                 'is_current' => true,
             ]);
 
+            $previousDriverId = (int) ($order->{$column} ?? 0);
             $order->forceFill([$column => $driver->id, 'updated_by' => $actor->id])->save();
+
+            if ($responsibility === GhAssignmentResponsibility::PICKUP
+                && $previousDriverId > 0
+                && $previousDriverId !== (int) $driver->id) {
+                app(GhOrderAcceptanceService::class)->onPickupReassigned($order);
+            }
 
             $this->events->record(
                 $order,

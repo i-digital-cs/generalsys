@@ -11,8 +11,8 @@ class ReorderGhDriverListRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        // GH-03: managers define sequence; drivers cannot call reorder endpoints.
-        return GhOrderAccess::mayReorderDriverLists($this->user());
+        // Legacy list endpoints stay staff-operated. Drivers sequence via GH-09 V2 apply.
+        return GhOrderAccess::mayOperate($this->user());
     }
 
     /** @return array<string, mixed> */

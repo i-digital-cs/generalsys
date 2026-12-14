@@ -11,6 +11,7 @@ use App\Models\GeneralHouse\GhOrderReceivedLine;
 use App\Models\GeneralHouse\GhProductOffering;
 use App\Models\GeneralHouse\GhZone;
 use App\Models\User;
+use App\Services\GeneralHouse\Orders\GhOrderAcceptanceService;
 use App\Services\GeneralHouse\Orders\GhOrderStateService;
 use App\Services\GeneralHouse\Orders\GhPickupEligibilityService;
 use App\Support\GeneralHouse\GhCustomerType;
@@ -61,12 +62,12 @@ class LogisticsTest extends TestCase
 
         $svc = app(GhOrderStateService::class);
         $this->assertSame(1, $svc->promoteEligibleLaterOrders());
-        $this->assertSame(GhOrderStatus::PICKUP, $order->fresh()->status);
-        $this->assertSame(1, GhOrderEvent::query()->where('order_id', $order->id)->where('event_type', 'PICKUP_PROMOTED')->count());
+        $this->assertSame(GhOrderStatus::ACTION, $order->fresh()->status);
+        $this->assertSame(1, GhOrderEvent::query()->where('order_id', $order->id)->where('event_type', 'ACTION_PROMOTED')->count());
 
         Artisan::call('gh:promote-pickup-eligible');
         Artisan::call('gh:promote-pickup-eligible');
-        $this->assertSame(1, GhOrderEvent::query()->where('order_id', $order->id)->where('event_type', 'PICKUP_PROMOTED')->count());
+        $this->assertSame(1, GhOrderEvent::query()->where('order_id', $order->id)->where('event_type', 'ACTION_PROMOTED')->count());
 
         Carbon::setTestNow();
     }
@@ -270,7 +271,11 @@ class LogisticsTest extends TestCase
             'pickup_window_start' => '18:00',
             'pickup_window_end' => '20:00',
         ])->assertRedirect();
+        $this->assertSame(GhOrderStatus::ACTION, $later->fresh()->status);
+        $this->actingAs($manager)->post(route('gh.orders.accept', $later))->assertRedirect();
         $this->assertSame(GhOrderStatus::PICKUP, $later->fresh()->status);
+        app(GhOrderAcceptanceService::class)
+            ->completePendingArrangement([''.$later->id.':PICKUP'], $manager);
 
         $this->actingAs($pickup)->post(route('gh.orders.failed-pickup', $later), [
             'notes' => 'Customer absent',

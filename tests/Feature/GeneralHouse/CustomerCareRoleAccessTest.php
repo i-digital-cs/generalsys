@@ -87,7 +87,7 @@ class CustomerCareRoleAccessTest extends TestCase
         $this->assertTrue(GhCatalogAccess::mayOperate($care));
         $this->assertFalse(GhCatalogAccess::mayOperate($careNeither));
         $this->assertTrue(GhOrderAccess::mayAssignDrivers($care));
-        $this->assertFalse(GhOrderAccess::mayReorderDriverLists($care));
+        $this->assertTrue(GhOrderAccess::mayReorderDriverLists($care));
     }
 
     public function test_module_matrix_gh_only_mahra_only_both_neither(): void
@@ -154,12 +154,16 @@ class CustomerCareRoleAccessTest extends TestCase
         ])->assertRedirect(route('gh.customers.show', $customer));
 
         $this->actingAs($care)->get(route('gh.orders.index'))->assertOk()
-            ->assertDontSee(__('gh.board.tabs.actions'), false);
-        $this->actingAs($care)->get(route('gh.orders.index', ['tab' => 'actions']))->assertForbidden();
+            ->assertSee(__('gh.board.tabs.actions'), false);
+        $this->actingAs($care)->get(route('gh.orders.index', ['tab' => 'actions']))->assertOk();
+        $this->actingAs($care)->get(route('gh.orders.index', ['tab' => 'attention']))
+            ->assertRedirect(route('gh.orders.index', ['tab' => 'pickup']));
         $this->actingAs($care)->get(route('gh.orders.create'))->assertOk();
 
         $tabs = collect(app(GhOrderBoardService::class)->boardForAdmin()['tabs'])->pluck('key')->all();
-        $this->assertNotContains(GhOrderBoardTab::ACTIONS, $tabs);
+        $this->assertContains(GhOrderBoardTab::ACTIONS, $tabs);
+        $this->assertNotContains('attention', $tabs);
+        $this->assertNotContains(GhOrderBoardTab::DAILY_MOVEMENT, $tabs);
 
         $this->actingAs($care)->get(route('gh.zones.index'))->assertForbidden();
         $this->actingAs($care)->get(route('gh.settings'))->assertForbidden();
@@ -188,12 +192,34 @@ class CustomerCareRoleAccessTest extends TestCase
             ])
             ->assertRedirect();
 
+        if (! DB::table('gh_ops_global_revisions')->where('id', 1)->exists()) {
+            DB::table('gh_ops_global_revisions')->insert([
+                'id' => 1,
+                'revision' => 0,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+        $pickup = GhOrder::factory()->create([
+            'customer_id' => $order->customer_id,
+            'address_id' => $order->address_id,
+            'zone_id' => $order->zone_id,
+            'status' => GhOrderStatus::PICKUP,
+            'pickup_driver_id' => $driver->id,
+            'pickup_starts_at' => Carbon::parse('2026-11-15 10:00:00', 'Asia/Dubai')->utc(),
+            'pickup_ends_at' => Carbon::parse('2026-11-15 12:00:00', 'Asia/Dubai')->utc(),
+            'created_by' => $manager->id,
+        ]);
         $this->actingAs($care)
-            ->postJson(route('gh.driver.reorder-pickups'), [
-                'driver_user_id' => $driver->id,
-                'order_ids' => [$order->id],
+            ->postJson(route('gh.orders.sequence.apply'), [
+                'expected_revision' => 0,
+                'filter_driver_user_id' => $driver->id,
+                'groups' => [[
+                    'group_key' => 'z'.$pickup->zone_id,
+                    'tasks' => [['order_id' => $pickup->id, 'task_type' => 'PICKUP']],
+                ]],
             ])
-            ->assertForbidden();
+            ->assertOk();
 
         $this->actingAs($care)
             ->delete(route('gh.orders.destroy', $order), ['delete_reason' => 'nope'])

@@ -8,7 +8,6 @@ use App\Models\GeneralHouse\GhOrder;
 use App\Models\GeneralHouse\GhZone;
 use App\Models\User;
 use App\Models\ValuationAssignment;
-use App\Services\GeneralHouse\Orders\GhDriverWorkspaceService;
 use App\Services\GeneralHouse\Orders\GhOpsGlobalSequenceService;
 use App\Services\GeneralHouse\Orders\GhOrderBoardService;
 use App\Support\AppModule;
@@ -90,7 +89,7 @@ class OrderBoardCardStackTest extends TestCase
 
         $adminHtml = $this->actingAs($manager)
             ->withSession(['locale' => 'en'])
-            ->get(route('gh.orders.index', ['tab' => 'daily']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('data-gh-customer-group', false)
             ->assertSee('GH-STK-000001', false)
@@ -132,7 +131,7 @@ class OrderBoardCardStackTest extends TestCase
         ]], 0);
 
         $html = $this->actingAs($driver)
-            ->get(route('gh.driver.dashboard', ['tab' => 'daily']))
+            ->get(route('gh.driver.dashboard', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('GH-STK-DRV-01', false)
             ->assertSee('GH-STK-DRV-02', false)
@@ -143,7 +142,7 @@ class OrderBoardCardStackTest extends TestCase
         $this->assertStringContainsString('gh-order-card', $html);
     }
 
-    public function test_customer_care_sees_groups_on_daily_and_cannot_mutate_sequence(): void
+    public function test_customer_care_sees_groups_on_daily_and_may_mutate_sequence(): void
     {
         $care = User::factory()->customerCare()->create();
         ValuationAssignment::query()->create([
@@ -156,11 +155,11 @@ class OrderBoardCardStackTest extends TestCase
 
         $addr = $this->sharedAddress($customer, $zone);
         $order = $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-CARE-01', '09:00', $addr);
-        $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-CARE-02', '10:00', $addr);
+        $order2 = $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-CARE-02', '10:00', $addr);
 
         $html = $this->actingAs($care->fresh())
             ->withSession(['locale' => 'en'])
-            ->get(route('gh.orders.index', ['tab' => 'daily']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('data-gh-customer-group', false)
             ->assertSee('GH-STK-CARE-01', false)
@@ -171,12 +170,17 @@ class OrderBoardCardStackTest extends TestCase
 
         $this->actingAs($care->fresh())
             ->postJson(route('gh.orders.sequence.apply'), [
-                'driver_user_id' => $driver->id,
-                'list_type' => GhDriverWorkspaceService::LIST_PICKUP,
                 'expected_revision' => 0,
-                'groups' => [['group_key' => 'z'.$zone->id, 'order_ids' => [$order->id]]],
+                'filter_driver_user_id' => $driver->id,
+                'groups' => [[
+                    'group_key' => 'z'.$zone->id,
+                    'tasks' => [
+                        ['order_id' => $order->id, 'task_type' => 'PICKUP'],
+                        ['order_id' => $order2->id, 'task_type' => 'PICKUP'],
+                    ],
+                ]],
             ])
-            ->assertForbidden();
+            ->assertOk();
     }
 
     public function test_single_order_customer_is_standalone_card(): void
@@ -189,7 +193,7 @@ class OrderBoardCardStackTest extends TestCase
         $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-SINGLE1', '09:30');
 
         $html = $this->actingAs($manager)
-            ->get(route('gh.orders.index', ['tab' => 'daily']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('GH-STK-SINGLE1', false)
             ->getContent();
@@ -225,7 +229,7 @@ class OrderBoardCardStackTest extends TestCase
 
         $html = $this->actingAs($manager)
             ->withSession(['locale' => 'en'])
-            ->get(route('gh.orders.index', ['tab' => 'daily']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->getContent();
 
@@ -251,7 +255,7 @@ class OrderBoardCardStackTest extends TestCase
 
         $html = $this->actingAs($manager)
             ->withSession(['locale' => 'en'])
-            ->get(route('gh.orders.index', ['tab' => 'daily']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('Zone Alpha', false)
             ->assertSee('Zone Beta', false)
@@ -285,7 +289,7 @@ class OrderBoardCardStackTest extends TestCase
 
         $html = $this->actingAs($manager)
             ->withSession(['locale' => 'en'])
-            ->get(route('gh.orders.index', ['tab' => 'daily']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->getContent();
 
@@ -315,7 +319,7 @@ class OrderBoardCardStackTest extends TestCase
 
         $filtered = $this->actingAs($manager)
             ->withSession(['locale' => 'en'])
-            ->get(route('gh.orders.index', ['tab' => 'daily', 'zone_id' => $zoneKeep->id]))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'zone_id' => $zoneKeep->id, 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('GH-STK-FILT-01', false)
             ->assertDontSee('GH-STK-FILT-03', false)
@@ -339,11 +343,13 @@ class OrderBoardCardStackTest extends TestCase
         $page1 = app(GhOrderBoardService::class)->boardForAdmin([
             'tab' => GhOrderBoardTab::DAILY_MOVEMENT,
             'zone_id' => $zoneKeep->id,
+            'ops_driver_id' => $driver->id,
             'page' => 1,
         ]);
         $page2 = app(GhOrderBoardService::class)->boardForAdmin([
             'tab' => GhOrderBoardTab::DAILY_MOVEMENT,
             'zone_id' => $zoneKeep->id,
+            'ops_driver_id' => $driver->id,
             'page' => 2,
         ]);
 
@@ -377,13 +383,15 @@ class OrderBoardCardStackTest extends TestCase
             ->get(route('gh.orders.index', [
                 'tab' => 'pickup',
                 'mode' => 'sequence',
+                'ops_driver_id' => $driver->id,
             ]))
-            ->assertRedirect(route('gh.orders.index', ['tab' => 'daily', 'mode' => 'sequence']));
+            ->assertRedirect(route('gh.orders.index', ['tab' => 'daily', 'mode' => 'sequence', 'ops_driver_id' => $driver->id]));
 
         $sequence = $this->actingAs($manager)
             ->get(route('gh.orders.index', [
                 'tab' => 'daily',
                 'mode' => 'sequence',
+                'ops_driver_id' => $driver->id,
             ]))
             ->assertOk()
             ->getContent();
@@ -407,14 +415,14 @@ class OrderBoardCardStackTest extends TestCase
 
         $this->actingAs($manager)
             ->withSession(['locale' => 'en'])
-            ->get(route('gh.orders.index', ['tab' => 'daily']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('Show orders', false)
             ->assertSee('data-gh-customer-group', false);
 
         $this->actingAs($manager)
             ->withSession(['locale' => 'ar'])
-            ->get(route('gh.orders.index', ['tab' => 'daily']))
+            ->get(route('gh.orders.index', ['tab' => 'daily', 'ops_driver_id' => $driver->id]))
             ->assertOk()
             ->assertSee('dir="rtl"', false)
             ->assertSee('عرض الطلبات', false)
@@ -428,7 +436,10 @@ class OrderBoardCardStackTest extends TestCase
         $customer = GhCustomer::factory()->create();
         $order = $this->makeDailyOrder($zone, $customer, $driver, 'GH-STK-CID-01', '10:00');
 
-        $board = app(GhOrderBoardService::class)->boardForAdmin(['tab' => GhOrderBoardTab::DAILY_MOVEMENT]);
+        $board = app(GhOrderBoardService::class)->boardForAdmin([
+            'tab' => GhOrderBoardTab::DAILY_MOVEMENT,
+            'ops_driver_id' => $driver->id,
+        ]);
         $card = $board['groups'][0]['orders'][0];
         $this->assertSame((int) $customer->id, (int) $card['customer_id']);
         $this->assertSame((int) $order->address_id, (int) $card['address_id']);

@@ -279,6 +279,9 @@ Route::middleware('auth')->group(function () {
         Route::delete('/orders/{order}', [GhOrderLogisticsController::class, 'destroy'])->name('orders.destroy');
 
         // Phase GH-4 — logistics transitions (status only via GhOrderStateService)
+        Route::post('/orders/{order}/accept', [GhOrderController::class, 'accept'])
+            ->middleware('throttle:60,1')
+            ->name('orders.accept');
         Route::post('/orders/{order}/confirm-pickup', [GhOrderLogisticsController::class, 'confirmPickup'])->name('orders.confirm-pickup');
         Route::post('/orders/{order}/confirm-delivery', [GhOrderLogisticsController::class, 'confirmDelivery'])->name('orders.confirm-delivery');
         Route::post('/orders/{order}/cancel', [GhOrderLogisticsController::class, 'cancel'])->name('orders.cancel');

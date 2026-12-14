@@ -74,9 +74,11 @@ class TimezoneIntegrityTest extends TestCase
         // Dubai 2026-11-01 00:00 = 2026-10-31 20:00 UTC.
         $midnight = Carbon::parse('2026-10-31 20:00:00', 'UTC');
 
-        $this->assertFalse($elig->isEligibleForPickup($pickup, $midnight->copy()->subSecond()));
-        $this->assertTrue($elig->isEligibleForPickup($pickup, $midnight));
-        $this->assertTrue($elig->isEligibleForPickup($pickup, $midnight->copy()->addSecond()));
+        $eight = Carbon::parse('2026-11-01 08:00:00', $tz);
+        $this->assertFalse($elig->isEligibleForPickup($pickup, $eight->copy()->subSecond()));
+        $this->assertTrue($elig->isEligibleForPickup($pickup, $eight));
+        $this->assertTrue($elig->isEligibleForPickup($pickup, $eight->copy()->addSecond()));
+        $this->assertFalse($elig->isEligibleForPickup($pickup, $midnight));
     }
 
     public function test_scheduler_uses_utc_sql_cutoff_and_promotes_correctly(): void
@@ -90,10 +92,12 @@ class TimezoneIntegrityTest extends TestCase
         $this->assertSame(0, app(GhOrderStateService::class)->promoteEligibleLaterOrders());
         $this->assertSame(GhOrderStatus::LATER, $order->fresh()->status);
 
-        // Dubai midnight of the pickup date = 2026-10-31 20:00 UTC.
+        // Dubai midnight must not promote. 08:00 Dubai = 2026-11-01 04:00 UTC.
         Carbon::setTestNow(Carbon::parse('2026-10-31 20:00:00', 'UTC'));
+        $this->assertSame(0, app(GhOrderStateService::class)->promoteEligibleLaterOrders());
+        Carbon::setTestNow(Carbon::parse('2026-11-01 04:00:00', 'UTC'));
         $this->assertSame(1, app(GhOrderStateService::class)->promoteEligibleLaterOrders());
-        $this->assertSame(GhOrderStatus::PICKUP, $order->fresh()->status);
+        $this->assertSame(GhOrderStatus::ACTION, $order->fresh()->status);
         Carbon::setTestNow();
     }
 
